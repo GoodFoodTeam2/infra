@@ -1,0 +1,8 @@
+# Image de production de l'API Gateway : Kong 3.9 avec la configuration déclarative du dépôt.
+# Mêmes fichiers que les volumes du docker-compose.yml de développement. La clé JWT et les
+# réglages KONG_* sont fournis par l'environnement (dépôt infra, deploy/docker-compose.yml).
+FROM kong:3.9.1
+COPY kong.yml /kong/kong.yml
+COPY plugins /kong/plugins
+COPY scripts /kong/scripts
+ENTRYPOINT ["bash", "/kong/scripts/start-kong.sh"]

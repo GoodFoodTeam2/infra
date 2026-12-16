@@ -1,0 +1,272 @@
+# Stack de production GoodFood : un seul serveur EC2 (t3.large, 8 Go + 2 Go de swap).
+#
+# Démarrée par deploy.sh avec trois fichiers d'environnement, propres au serveur :
+#   secrets.env  secrets générés au premier démarrage (jamais dans un dépôt)
+#   runtime.env  REGISTRY (ghcr.io/goodfoodteam2) et PUBLIC_HOST (Elastic IP)
+#   tags.env     version déployée de chaque image (commit), écrite à chaque déploiement
+#
+# Publié sur Internet : front-web (80), front-admin (8080), Kong (8000). Les fronts relaient
+# les appels /auth, /catalogue, /order, /delivery, /reporting à Kong (même origine, pas de
+# CORS). Bases, Event Bus et Mailpit écoutent sur 127.0.0.1 seulement : tunnel SSH
+# (scripts/tunnel.sh).
+#
+# Par rapport aux environnements de dev : un seul MongoDB (une base par service), un seul
+# RabbitMQ (l'Event Bus commun), SQL Server Express.
+
+name: goodfood
+
+x-jwt: &jwt
+  JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?}
+  JWT_ISSUER: GoodFood.Auth
+  JWT_AUDIENCE: GoodFood.Services
+
+x-event-bus-url: &event-bus-url amqp://goodfood:${EVENT_BUS_PASSWORD:?}@event-bus:5672/%2f
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  # --- Fronts (nginx : fichiers statiques + relais vers Kong) ------------------------------
+  front-web:
+    <<: *restart
+    image: ${REGISTRY:?}/front-web:${FRONT_WEB_TAG:-latest}
+    ports:
+      - '80:80'
+    depends_on: [kong]
+
+  front-admin:
+    <<: *restart
+    image: ${REGISTRY:?}/front-admin:${FRONT_ADMIN_TAG:-latest}
+    ports:
+      - '8080:80'
+    depends_on: [kong]
+
+  # --- API Gateway --------------------------------------------------------------------------
+  kong:
+    <<: *restart
+    image: ${REGISTRY:?}/gateway:${GATEWAY_TAG:-latest}
+    environment:
+      KONG_DATABASE: 'off'
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      GOODFOOD_JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:?}
+      KONG_PLUGINS: bundled,goodfood-jwt-claims
+      KONG_LUA_PACKAGE_PATH: /kong/plugins/?.lua;;
+      KONG_ADMIN_LISTEN: 'off'
+      KONG_STATUS_LISTEN: 0.0.0.0:8100
+      KONG_PROXY_ACCESS_LOG: 'off'
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_HEADERS: X-Kong-Request-Id
+      KONG_DNS_VALID_TTL: 10
+      # Un seul worker nginx : suffisant pour la démo, ~150 Mo de mémoire économisés
+      KONG_NGINX_WORKER_PROCESSES: 1
+      # Derrière les fronts (nginx), l'IP du client est lue dans X-Forwarded-For : la limite
+      # de débit reste par client et non globale. Seul le réseau Docker est cru.
+      KONG_TRUSTED_IPS: 172.28.0.0/16
+      KONG_REAL_IP_HEADER: X-Forwarded-For
+      KONG_REAL_IP_RECURSIVE: 'on'
+    ports:
+      - '8000:8000'
+    healthcheck:
+      test: ['CMD', 'kong', 'health']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  event-bus:
+    <<: *restart
+    image: rabbitmq:4.2.1-management-alpine
+    hostname: event-bus
+    environment:
+      RABBITMQ_DEFAULT_USER: goodfood
+      RABBITMQ_DEFAULT_PASS: ${EVENT_BUS_PASSWORD:?}
+    ports:
+      # Console de gestion : tunnel SSH seulement (127.0.0.1)
+      - '127.0.0.1:15672:15672'
+    volumes:
+      - event-bus-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'check_port_connectivity']
+      interval: 10s
+      timeout: 10s
+      retries: 24
+
+  # --- Auth (C#, SQL Server) ----------------------------------------------------------------
+  auth:
+    <<: *restart
+    image: ${REGISTRY:?}/auth:${AUTH_TAG:-latest}
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: 8080
+      ConnectionStrings__DefaultConnection: Server=auth-db,1433;Database=GoodFoodAuth;User Id=sa;Password=${SQLSERVER_SA_PASSWORD:?};TrustServerCertificate=True
+      Database__ApplyMigrationsOnStartup: 'true'
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?}
+      PasswordReset__FrontendUrl: http://${PUBLIC_HOST:?}/reinitialiser-mot-de-passe
+      Smtp__Host: mailpit
+      Smtp__Port: 1025
+    volumes:
+      - auth-data-protection:/home/app/.aspnet/DataProtection-Keys
+    depends_on:
+      auth-db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  auth-db:
+    <<: *restart
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: 'Y'
+      # Express : gratuite en production, plafonnée à ~1,4 Go de cache, ce qui convient ici
+      MSSQL_PID: Express
+      MSSQL_MEMORY_LIMIT_MB: 1280
+      MSSQL_SA_PASSWORD: ${SQLSERVER_SA_PASSWORD:?}
+    volumes:
+      - auth-db-data:/var/opt/mssql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$${MSSQL_SA_PASSWORD}" -C -Q "SELECT 1" -b -o /dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+
+  # E-mails de réinitialisation de mot de passe, capturés (aucun envoi réel).
+  # Interface : tunnel SSH vers 127.0.0.1:8025 (scripts/tunnel.sh mailpit).
+  mailpit:
+    <<: *restart
+    image: axllent/mailpit:v1.33.1
+    ports:
+      - '127.0.0.1:8025:8025'
+
+  # --- Catalogue (NestJS, PostgreSQL) -------------------------------------------------------
+  catalogue:
+    <<: *restart
+    image: ${REGISTRY:?}/catalogue:${CATALOGUE_TAG:-latest}
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_HOST: catalogue-db
+      DB_PORT: 5432
+      DB_USER: catalogue
+      DB_PASSWORD: ${CATALOGUE_DB_PASSWORD:?}
+      DB_NAME: catalogue
+      DB_RUN_MIGRATIONS: 'true'
+      <<: *jwt
+    depends_on:
+      catalogue-db:
+        condition: service_healthy
+
+  catalogue-db:
+    <<: *restart
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: catalogue
+      POSTGRES_PASSWORD: ${CATALOGUE_DB_PASSWORD:?}
+      POSTGRES_DB: catalogue
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - catalogue-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U catalogue -d catalogue']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # --- MongoDB commun : bases order, delivery et reporting ---------------------------------
+  # Replica set à un nœud : transactions multi-documents (Commande) et change streams (Livraison)
+  mongo:
+    <<: *restart
+    image: mongo:8
+    hostname: mongo
+    command: ['--replSet', 'rs0', '--bind_ip_all', '--wiredTigerCacheSizeGB', '0.25']
+    ports:
+      - '127.0.0.1:27017:27017'
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          "mongosh --quiet --eval \"try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }).ok }\"",
+        ]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  # --- Commande (NestJS) --------------------------------------------------------------------
+  order:
+    <<: *restart
+    image: ${REGISTRY:?}/order:${ORDER_TAG:-latest}
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      MONGO_URI: mongodb://mongo:27017/order?replicaSet=rs0
+      CATALOGUE_URL: http://catalogue:3000
+      CATALOGUE_TIMEOUT_MS: 3000
+      <<: *jwt
+      EVENT_BUS_URL: *event-bus-url
+      EVENT_BUS_EXCHANGE: goodfood.events
+      # Paiement simulé pour la démo (pas de clé Stripe)
+      PAYMENT_PROVIDER: fake
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?}
+      TRUST_PROXY: 1
+    depends_on:
+      mongo:
+        condition: service_healthy
+      event-bus:
+        condition: service_healthy
+
+  # --- Livraison (Rust) ---------------------------------------------------------------------
+  delivery:
+    <<: *restart
+    image: ${REGISTRY:?}/delivery:${DELIVERY_TAG:-latest}
+    environment:
+      PORT: 3002
+      RUST_LOG: info
+      MONGO_URI: mongodb://mongo:27017/?replicaSet=rs0
+      MONGO_DB: delivery
+      CATALOGUE_URL: http://catalogue:3000
+      CATALOGUE_TIMEOUT_MS: 3000
+      EVENT_BUS_URL: *event-bus-url
+      EVENT_BUS_EXCHANGE: goodfood.events
+      <<: *jwt
+    depends_on:
+      mongo:
+        condition: service_healthy
+      event-bus:
+        condition: service_healthy
+
+  # --- Reporting (C#) -----------------------------------------------------------------------
+  reporting:
+    <<: *restart
+    image: ${REGISTRY:?}/reporting:${REPORTING_TAG:-latest}
+    environment:
+      ASPNETCORE_HTTP_PORTS: 8080
+      Mongo__ConnectionString: mongodb://mongo:27017/?replicaSet=rs0
+      Mongo__Database: reporting
+      EventBus__Url: *event-bus-url
+      EventBus__Exchange: goodfood.events
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?}
+      Jwt__Issuer: GoodFood.Auth
+      Jwt__Audience: GoodFood.Services
+      Reporting__TimeZone: Europe/Paris
+    depends_on:
+      mongo:
+        condition: service_healthy
+      event-bus:
+        condition: service_healthy
+
+volumes:
+  event-bus-data:
+  auth-db-data:
+  auth-data-protection:
+  catalogue-db-data:
+  mongo-data:
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16

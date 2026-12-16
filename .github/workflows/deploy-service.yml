@@ -1,0 +1,120 @@
+# Workflow réutilisable : construit l'image d'un dépôt GoodFood, la pousse sur GHCR
+# (ghcr.io/goodfoodteam2/<service>) et la déploie sur le serveur AWS par SSH.
+# Appelé par le .github/workflows/deploy.yml de chaque dépôt (modèle : templates/deploy.yml).
+#
+# Pas de clé AWS dans GitHub (le Learner Lab n'en délivre que des temporaires) : la clé SSH
+# de déploiement ne peut lancer que /opt/goodfood/deploy.sh (commande forcée). Le serveur
+# télécharge l'image avec le jeton GitHub du job, valable le temps du job.
+#
+# Organisation GoodFoodTeam2 : secret DEPLOY_SSH_KEY, variables GOODFOOD_HOST et
+# GOODFOOD_SSH_KNOWN_HOSTS (scripts/configure-github.sh).
+
+name: Deploy service
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: Nom de l'image (auth, catalogue, order, delivery, reporting, gateway, front-web, front-admin)
+        required: true
+        type: string
+      ref:
+        description: Commit à déployer (par défaut, celui qui a déclenché le workflow)
+        required: false
+        type: string
+        default: ''
+      context:
+        required: false
+        type: string
+        default: .
+      dockerfile:
+        required: false
+        type: string
+        default: Dockerfile
+      target:
+        description: Étape du Dockerfile (production pour les services Node et Rust)
+        required: false
+        type: string
+        default: ''
+    secrets:
+      DEPLOY_SSH_KEY:
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  deploy:
+    name: Build & deploy ${{ inputs.service }}
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: http://${{ vars.GOODFOOD_HOST }}
+    concurrency:
+      group: deploy-${{ inputs.service }}
+      cancel-in-progress: false
+    timeout-minutes: 45
+    env:
+      IMAGE: ghcr.io/goodfoodteam2/${{ inputs.service }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Version
+        id: version
+        run: echo "tag=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.context }}/${{ inputs.dockerfile }}
+          target: ${{ inputs.target }}
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.version.outputs.tag }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.version.outputs.tag }}
+          cache-from: type=gha,scope=${{ inputs.service }}
+          cache-to: type=gha,scope=${{ inputs.service }},mode=max
+
+      - name: Deploy on server (SSH)
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.GOODFOOD_SSH_KNOWN_HOSTS }}
+          HOST: ${{ vars.GOODFOOD_HOST }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          if ! ssh -i ~/.ssh/id_deploy -o ConnectTimeout=15 "deploy@$HOST" status >/dev/null; then
+            echo "::error::Serveur injoignable : la session du Learner Lab AWS est-elle démarrée ? Relancer ce job après « Start Lab »."
+            exit 1
+          fi
+          # Jeton GHCR sur l'entrée standard (jamais dans la ligne de commande ni les journaux)
+          printf '%s\n' "$GHCR_TOKEN" | ssh -i ~/.ssh/id_deploy "deploy@$HOST" \
+            deploy "${{ inputs.service }}" "${{ steps.version.outputs.tag }}"
+
+      - name: Summary
+        run: |
+          {
+            echo "### ${{ inputs.service }} déployé"
+            echo "- Image : \`${IMAGE}:${{ steps.version.outputs.tag }}\`"
+            echo "- Front : http://${{ vars.GOODFOOD_HOST }} · Back-office : http://${{ vars.GOODFOOD_HOST }}:8080 · API : http://${{ vars.GOODFOOD_HOST }}:8000"
+          } >> "$GITHUB_STEP_SUMMARY"

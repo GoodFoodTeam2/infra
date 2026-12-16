@@ -1,0 +1,11 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+*.tfplan
+deploy/.env
+deploy/tags.env
+.DS_Store
+deploy/secrets.env
+deploy/runtime.env
+terraform/backend.hcl

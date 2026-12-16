@@ -1,0 +1,63 @@
+# Publie docker-compose.yml et deploy.sh sur le serveur, puis met toute la stack à jour.
+# (Terraform reste appliqué à la main, avec les identifiants du Learner Lab : README.md.)
+
+name: Deploy infra
+
+on:
+  push:
+    branches: [main]
+    paths: ['deploy/**', '.github/workflows/deploy-infra.yml']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-infra
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -x deploy/deploy.sh scripts/*.sh
+      - name: docker compose config
+        run: |
+          cd deploy
+          printf '%s\n' JWT_SIGNING_KEY=x EVENT_BUS_PASSWORD=x SQLSERVER_SA_PASSWORD=x \
+            CATALOGUE_DB_PASSWORD=x PAYMENT_WEBHOOK_SECRET=x > secrets.env
+          printf '%s\n' REGISTRY=ghcr.io/goodfoodteam2 PUBLIC_HOST=x > runtime.env
+          touch tags.env
+          docker compose --env-file secrets.env --env-file runtime.env --env-file tags.env config --quiet
+      - uses: hashicorp/setup-terraform@v3
+      - name: terraform fmt & validate
+        run: |
+          terraform -chdir=terraform fmt -check
+          terraform -chdir=terraform init -backend=false -input=false
+          terraform -chdir=terraform validate
+
+  deploy:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: http://${{ vars.GOODFOOD_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy on server (SSH)
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ vars.GOODFOOD_SSH_KNOWN_HOSTS }}
+          HOST: ${{ vars.GOODFOOD_HOST }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          tar -czf - -C deploy docker-compose.yml deploy.sh |
+            ssh -i ~/.ssh/id_deploy -o ConnectTimeout=15 "deploy@$HOST" config
