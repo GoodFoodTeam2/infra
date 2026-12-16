@@ -3,7 +3,9 @@
 # appels d'API (/auth, /catalogue, /order, /delivery, /reporting) à Kong (nginx.conf).
 # Mêmes appels relatifs qu'en développement avec le proxy Vite : pas de CORS.
 
-FROM node:22-alpine AS build
+# Build sur glibc (slim) : sur Alpine (musl), le parseur natif de Rollup manque de pile pour
+# le bundle du back-office (« Code is nested too deeply »).
+FROM node:22-slim AS build
 WORKDIR /app
 # Pas de hooks git (husky) dans l'image
 ENV HUSKY=0

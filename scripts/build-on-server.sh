@@ -24,4 +24,5 @@ target_opt=""
 
 # Seuls les fichiers suivis par git sont envoyés (ni node_modules ni secrets locaux)
 git -C "$repo" archive --format=tar "$ref" |
-  admin_ssh "docker build --quiet $target_opt -t $image - && sudo /opt/goodfood/deploy.sh $service $tag </dev/null"
+  admin_ssh "set -e; ctx=\$(mktemp -d); trap 'rm -rf \$ctx' EXIT; tar -xf - -C \$ctx;
+    docker build --quiet $target_opt -t $image \$ctx; sudo /opt/goodfood/deploy.sh $service $tag </dev/null"
