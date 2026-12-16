@@ -6,7 +6,7 @@
 # de déploiement ne peut lancer que /opt/goodfood/deploy.sh (commande forcée). Le serveur
 # télécharge l'image avec le jeton GitHub du job, valable le temps du job.
 #
-# Organisation GoodFoodTeam2 : secret DEPLOY_SSH_KEY, variables GOODFOOD_HOST et
+# Dans chaque dépôt appelant : secret DEPLOY_SSH_KEY, variables GOODFOOD_HOST et
 # GOODFOOD_SSH_KNOWN_HOSTS (scripts/configure-github.sh).
 
 name: Deploy service

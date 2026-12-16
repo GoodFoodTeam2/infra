@@ -49,7 +49,7 @@ push sur main ─► CI ─► Deploy ─► image sur GHCR ─► SSH deploy@se
   Manuel : Actions > Deploy > Run workflow (branche `main`).
 - Images : `ghcr.io/goodfoodteam2/<service>:<commit>`, privées. Le serveur les télécharge
   avec le jeton GitHub du job, valable le temps du job.
-- Clé SSH de déploiement (secret d'organisation `DEPLOY_SSH_KEY`) : **commande forcée**, elle
+- Clé SSH de déploiement (secret `DEPLOY_SSH_KEY` de chaque dépôt : plan GitHub Free) : **commande forcée**, elle
   ne peut lancer que `deploy`, `config`, `all` et `status` (`/usr/local/bin/goodfood-ssh`).
 - Ce dépôt : un push sur `main` qui touche `deploy/` envoie `docker-compose.yml` et
   `deploy.sh` au serveur et met toute la stack à jour.
@@ -81,7 +81,7 @@ scripts/keys.sh                     # ~/.ssh/goodfood_admin et ~/.ssh/goodfood_d
 scripts/bootstrap-state.sh          # bucket S3 de l'état Terraform + terraform/backend.hcl
 terraform -chdir=terraform init -backend-config=backend.hcl
 terraform -chdir=terraform apply
-scripts/configure-github.sh         # secret + variables d'organisation GitHub
+scripts/configure-github.sh         # secret + variables GitHub des 9 dépôts
 scripts/server.sh config            # première configuration de la stack
 ```
 
