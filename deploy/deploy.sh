@@ -53,6 +53,14 @@ ensure_env() {
   umask 022
 }
 
+# Kong garde en cache l'échec de résolution d'un service absent à son démarrage (« failure to
+# get a peer from the ring-balancer ») : rechargement après chaque déploiement.
+reload_gateway() {
+  if grep -qx goodfood-kong-1 <<<"$(docker ps --format '{{.Names}}')"; then
+    docker exec goodfood-kong-1 kong reload >/dev/null 2>&1 && echo "==> Kong rechargé" || true
+  fi
+}
+
 status() {
   docker ps -a --filter label=com.docker.compose.project=goodfood \
     --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
@@ -92,6 +100,7 @@ deploy_all() {
   done < <(compose config --format json | jq -r '.services | to_entries[] | "\(.key) \(.value.image)"')
   compose up -d --remove-orphans "${services[@]}"
   wait_ready
+  reload_gateway
 }
 
 deploy_one() {
@@ -127,6 +136,7 @@ deploy_one() {
   # depends_on : démarre aussi les bases et l'Event Bus s'ils ne tournent pas encore
   compose up -d "$svc"
   wait_ready
+  [[ $svc == kong ]] || reload_gateway
 }
 
 install_config() {
