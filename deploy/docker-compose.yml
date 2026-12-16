@@ -208,8 +208,12 @@ services:
       <<: *jwt
       EVENT_BUS_URL: *event-bus-url
       EVENT_BUS_EXCHANGE: goodfood.events
-      # Paiement simulé pour la démo (pas de clé Stripe)
-      PAYMENT_PROVIDER: fake
+      # Stripe en mode test (aucun argent réel ; carte 4242 4242 4242 4242). Le prestataire
+      # simulé est refusé par le service en production. Clés ajoutées dans secrets.env par
+      # scripts/set-secret.sh ; webhook Stripe : http://<IP>:8000/order/v1/payments/webhook
+      PAYMENT_PROVIDER: stripe
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?}
       TRUST_PROXY: 1
     depends_on:
