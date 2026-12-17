@@ -3,8 +3,10 @@
 # Ne demande que l'AWS CLI et les identifiants du Learner Lab (ni Terraform, ni clé SSH) :
 # utilisable par toute l'équipe.
 #
-#   scripts/start.sh           identifiants déjà dans ~/.aws/credentials
-#   scripts/start.sh --paste   (macOS) identifiants copiés depuis AWS Details > AWS CLI > Show
+#   scripts/start.sh
+#
+# Identifiants : Learner Lab > AWS Details > AWS CLI > Show, bloc collé dans ~/.aws/credentials
+# (à refaire à chaque session).
 #
 # Le Learner Lab arrête le serveur à la fin de chaque session (~4 h) et « Start Lab » ne le
 # redémarre pas. La stack (conteneurs Docker) repart seule avec le serveur.
@@ -15,15 +17,13 @@ NAME=goodfood-server
 CREDENTIALS=${AWS_SHARED_CREDENTIALS_FILE:-$HOME/.aws/credentials}
 TIMEOUT_S=300
 
-if [[ ${1:-} == --paste ]]; then
-  command -v pbpaste >/dev/null || { echo "--paste : macOS seulement (pbpaste)" >&2; exit 2; }
-  mkdir -p "$(dirname "$CREDENTIALS")"
-  umask 077
-  # Le « [ » de « [default] » se perd parfois au copier
-  pbpaste | sed '1s/^\[\{0,1\}default\]/[default]/' >"$CREDENTIALS"
-  grep -q '^aws_session_token=' "$CREDENTIALS" ||
-    { echo "Le presse-papier ne contient pas les identifiants AWS CLI du Learner Lab." >&2; exit 2; }
-  echo "==> Identifiants enregistrés dans $CREDENTIALS"
+# Le « [ » de « [default] » se perd parfois au copier-coller : réparé ici
+if [[ -f $CREDENTIALS && $(head -1 "$CREDENTIALS" | tr -d '\r') == 'default]' ]]; then
+  tmp=$(mktemp)
+  { echo '[default]'; tail -n +2 "$CREDENTIALS"; } >"$tmp"
+  cat "$tmp" >"$CREDENTIALS"
+  rm -f "$tmp"
+  echo "==> « [default] » réparé dans $CREDENTIALS"
 fi
 
 if ! aws sts get-caller-identity >/dev/null 2>&1; then
@@ -31,7 +31,7 @@ if ! aws sts get-caller-identity >/dev/null 2>&1; then
 Identifiants AWS absents ou expirés.
   1. Learner Lab : « Start Lab », attendre le voyant vert
   2. AWS Details > AWS CLI > Show : copier le bloc
-  3. scripts/start.sh --paste   (ou le coller dans $CREDENTIALS)
+  3. le coller dans $CREDENTIALS (remplacer tout le contenu), puis relancer scripts/start.sh
 EOF
   exit 1
 fi

@@ -63,8 +63,7 @@ Le Learner Lab arrête le serveur à la fin de chaque session (~4 h), et « Star
 redémarre pas. Après « Start Lab » (AWS CLI seulement, ni Terraform ni clé SSH) :
 
 ```bash
-scripts/start.sh --paste          # identifiants copiés (AWS Details > AWS CLI > Show), macOS
-scripts/start.sh                  # identifiants déjà dans ~/.aws/credentials
+scripts/start.sh                  # identifiants : AWS Details > AWS CLI > Show, collés dans ~/.aws/credentials
 ```
 
 Le script démarre l'EC2 et attend que le site, le back-office et les API répondent (~1 min).
