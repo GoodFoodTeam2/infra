@@ -11,9 +11,23 @@ source "$(dirname "$0")/lib.sh"
 name=${1:?nom du secret (ex. STRIPE_SECRET_KEY)}
 [[ $name =~ ^[A-Z][A-Z0-9_]*$ ]] || { echo "Nom invalide : $name" >&2; exit 2; }
 
-value=$(pbpaste | tr -d '\r\n')
+# Espaces, tabulations et retours à la ligne autour de la valeur retirés (copie depuis une page web)
+value=$(pbpaste | tr -d '\r\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')
 [[ -n $value ]] || { echo "Presse-papier vide" >&2; exit 2; }
-[[ $value =~ ^[A-Za-z0-9_.!-]+$ ]] || { echo "Caractères inattendus dans la valeur : copie à vérifier" >&2; exit 2; }
+
+# Diagnostic sans jamais afficher la valeur
+if [[ ! $value =~ ^[A-Za-z0-9_.!-]+$ ]]; then
+  bad=$(LC_ALL=C tr -d 'A-Za-z0-9_.!-' <<<"$value" | LC_ALL=C od -An -c | tr -s ' ' | head -c 60)
+  echo "Valeur refusée (${#value} caractères). Caractères inattendus :$bad" >&2
+  echo "Le presse-papier contient-il bien la clé seule (pas la commande ni une ligne de texte) ?" >&2
+  exit 2
+fi
+case $name in
+  STRIPE_SECRET_KEY)
+    [[ $value == sk_test_* ]] || { echo "Attendu : une clé secrète de test (sk_test_…), reçu : ${value:0:5}…" >&2; exit 2; } ;;
+  STRIPE_WEBHOOK_SECRET)
+    [[ $value == whsec_* ]] || { echo "Attendu : un secret de webhook (whsec_…), reçu : ${value:0:5}…" >&2; exit 2; } ;;
+esac
 
 printf '%s=%s\n' "$name" "$value" |
   admin_ssh "sudo sh -c 'umask 077; f=/opt/goodfood/secrets.env; grep -v \"^$name=\" \$f > \$f.new || true; cat >> \$f.new; mv \$f.new \$f'"
