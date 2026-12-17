@@ -59,6 +59,16 @@ push sur main ─► CI ─► Deploy ─► image sur GHCR ─► SSH deploy@se
 
 ## Exploitation
 
+Le Learner Lab arrête le serveur à la fin de chaque session (~4 h), et « Start Lab » ne le
+redémarre pas. Après « Start Lab » (AWS CLI seulement, ni Terraform ni clé SSH) :
+
+```bash
+scripts/start.sh --paste          # identifiants copiés (AWS Details > AWS CLI > Show), macOS
+scripts/start.sh                  # identifiants déjà dans ~/.aws/credentials
+```
+
+Le script démarre l'EC2 et attend que le site, le back-office et les API répondent (~1 min).
+
 ```bash
 scripts/server.sh status          # EC2, conteneurs, mémoire, URL publiques
 scripts/server.sh logs order      # journaux d'un conteneur

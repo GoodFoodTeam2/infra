@@ -13,10 +13,7 @@ source "$(dirname "$0")/lib.sh"
 cmd=${1:-status}
 case "$cmd" in
   start)
-    aws ec2 start-instances --region "$(region)" --instance-ids "$(instance_id)" >/dev/null
-    echo "Démarrage..."
-    aws ec2 wait instance-status-ok --region "$(region)" --instance-ids "$(instance_id)"
-    echo "Serveur prêt ; la stack redémarre (SQL Server : ~1 min). Front : http://$(public_ip)"
+    exec "$(dirname "$0")/start.sh"
     ;;
   stop)
     aws ec2 stop-instances --region "$(region)" --instance-ids "$(instance_id)" >/dev/null
