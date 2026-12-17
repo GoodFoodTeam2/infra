@@ -36,6 +36,11 @@ on:
         required: false
         type: string
         default: ''
+      build-args:
+        description: Arguments de build Docker, un par ligne (ex. clé publique Stripe des fronts)
+        required: false
+        type: string
+        default: ''
     secrets:
       DEPLOY_SSH_KEY:
         required: true
@@ -80,6 +85,7 @@ jobs:
           context: ${{ inputs.context }}
           file: ${{ inputs.context }}/${{ inputs.dockerfile }}
           target: ${{ inputs.target }}
+          build-args: ${{ inputs.build-args }}
           platforms: linux/amd64
           push: true
           provenance: false

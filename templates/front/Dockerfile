@@ -12,6 +12,9 @@ ENV HUSKY=0
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+# Variables Vite lues au build (front-web : clé publique Stripe, publique par nature)
+ARG VITE_STRIPE_PUBLISHABLE_KEY=
+ENV VITE_STRIPE_PUBLISHABLE_KEY=$VITE_STRIPE_PUBLISHABLE_KEY
 RUN npm run build
 
 FROM nginx:1.29-alpine AS production
