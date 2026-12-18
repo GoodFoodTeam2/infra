@@ -21,11 +21,10 @@ SONAR_ANALYZE_OTHER_PR_TARGETS=true étend l’analyse aux autres PR.
 3. Désactiver l’analyse automatique Sonar sur chaque projet s’il l’a activée.
    Les workflows GitHub Actions produisent les rapports de couverture et les
    transmettent à Sonar.
-4. Dans **Settings → Secrets and variables → Actions** de chaque dépôt,
-   créer le secret SONAR_TOKEN et la variable SONAR_ORGANIZATION (clé Sonar
-   de l’organisation). Le workflow utilise GoodFoodTeam2_<dépôt> comme clé
-   de projet par défaut. Si l’import a généré une clé différente, ajouter
-   la variable de dépôt SONAR_PROJECT_KEY avec la clé affichée par Sonar.
+4. Activer **Enable secretless analysis for GitHub Actions** dans les réglages
+   d’analyse de l’organisation. Le job GitHub Actions échange son identité OIDC
+   contre un jeton temporaire limité au projet Sonar lié à son dépôt. Le
+   scanner récupère aussi les clés d’organisation et de projet auprès de Sonar.
 5. Dans les réglages **Branches and Pull Requests** de chaque projet Sonar,
    nommer sa branche principale main, ou develop pour Front mobile. Certains
    dépôts ont une autre branche par défaut sur GitHub. Laisser finir une
@@ -33,9 +32,9 @@ SONAR_ANALYZE_OTHER_PR_TARGETS=true étend l’analyse aux autres PR.
    cible affiche le résultat Sonar et le lien vers le détail. Cette première
    analyse sert de référence pour le code nouveau.
 
-Ne pas publier le jeton dans le dépôt. Les runs de PR venant d’un fork ne
-reçoivent pas les secrets GitHub Actions. L’accès Sonar et la décoration des
-PR passent par l’application officielle de SonarQube Cloud.
+Le jeton temporaire n’est transmis qu’aux étapes qui lancent le scanner. Les
+étapes d’analyse reposent sur l’identité GitHub Actions du dépôt lié. L’accès
+Sonar et la décoration des PR passent par l’application officielle SonarQube Cloud.
 
 ## Rapports par dépôt
 
