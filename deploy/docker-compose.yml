@@ -1,7 +1,8 @@
 # Stack de production GoodFood : un seul serveur EC2 (t3.large, 8 Go + 2 Go de swap).
 #
 # Démarrée par deploy.sh avec trois fichiers d'environnement, propres au serveur :
-#   secrets.env  secrets générés au premier démarrage (jamais dans un dépôt)
+#   secrets.env  secrets lus dans le coffre Vault (vault/) par deploy.sh, en mémoire (/run)
+#                le temps du déploiement : jamais sur le disque ni dans un dépôt
 #   runtime.env  REGISTRY (ghcr.io/goodfoodteam2) et PUBLIC_HOST (Elastic IP)
 #   tags.env     version déployée de chaque image (commit), écrite à chaque déploiement
 #

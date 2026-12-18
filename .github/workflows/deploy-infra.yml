@@ -29,9 +29,10 @@ jobs:
           cd deploy
           printf '%s\n' JWT_SIGNING_KEY=x EVENT_BUS_PASSWORD=x SQLSERVER_SA_PASSWORD=x \
             CATALOGUE_DB_PASSWORD=x PAYMENT_WEBHOOK_SECRET=x > secrets.env
-          printf '%s\n' REGISTRY=ghcr.io/goodfoodteam2 PUBLIC_HOST=x > runtime.env
+          printf '%s\n' REGISTRY=ghcr.io/goodfoodteam2 PUBLIC_HOST=x AWS_REGION=us-east-1 > runtime.env
           touch tags.env
           docker compose --env-file secrets.env --env-file runtime.env --env-file tags.env config --quiet
+          docker compose -f vault/compose.yml --env-file runtime.env config --quiet
       - uses: hashicorp/setup-terraform@v3
       - name: terraform fmt & validate
         run: |
@@ -59,5 +60,5 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          tar -czf - -C deploy docker-compose.yml deploy.sh |
+          tar -czf - -C deploy docker-compose.yml deploy.sh vault |
             ssh -i ~/.ssh/id_deploy -o ConnectTimeout=15 "deploy@$HOST" config

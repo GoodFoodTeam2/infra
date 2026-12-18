@@ -1,0 +1,37 @@
+# Coffre de secrets (HashiCorp Vault). Projet Compose séparé de la stack (goodfood-vault) :
+# il démarre avant elle, sans les secrets qu'il contient, et « up --remove-orphans » de la
+# stack ne le supprime pas. Piloté par deploy.sh (vault-init, secret-set, secrets).
+#
+# Réseau de l'hôte : le serveur limite les métadonnées de l'instance à 1 saut, donc aucun
+# conteneur en réseau bridge n'obtient les identifiants AWS. Seul Vault en a besoin (KMS) ; il
+# écoute sur 127.0.0.1:8200 uniquement.
+
+name: goodfood-vault
+
+services:
+  vault:
+    image: hashicorp/vault:2.2.2
+    container_name: goodfood-vault
+    restart: unless-stopped
+    network_mode: host
+    command: ['server']
+    environment:
+      AWS_REGION: ${AWS_REGION:?}
+      VAULT_ADDR: http://127.0.0.1:8200
+      # disable_mlock (vault.hcl) : pas besoin de la capacité IPC_LOCK. Le swap du serveur
+      # est chiffré avec le disque (EBS chiffré).
+      SKIP_SETCAP: 'true'
+    volumes:
+      - ./vault.hcl:/vault/config/vault.hcl:ro
+      - vault-data:/vault/file
+      - vault-logs:/vault/logs
+    healthcheck:
+      # 0 : descellé ; 2 : scellé ou pas encore initialisé
+      test: ['CMD', 'vault', 'status']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  vault-data:
+  vault-logs:
