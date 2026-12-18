@@ -37,6 +37,11 @@ Internet ──► :80   front-web   (nginx) ─┐
 - Le Learner Lab interdit IAM : le serveur utilise `LabInstanceProfile`, et aucune clé AWS
   n'est donnée à GitHub (elles expirent toutes les 4 h).
 
+## Qualité du code
+
+Les workflows GitHub analysent les dépôts GoodFood avec SonarQube Cloud. Voir le
+[guide de configuration et de lecture des résultats](docs/sonarqube.md).
+
 ## Déploiement continu
 
 ```
