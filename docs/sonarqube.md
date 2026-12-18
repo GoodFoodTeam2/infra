@@ -2,7 +2,9 @@
 
 SCRUM-165 couvre les dix dépôts GoodFoodTeam2. Le job **SonarQube Quality Gate**
 attend le verdict de Sonar et passe en erreur si le Quality Gate échoue. La CI
-analyse les pushs sur main et les PR vers main avec l’offre Sonar Free. Les
+analyse les pushs sur main et les PR vers main avec l’offre Sonar Free.
+Front mobile utilise develop, sa branche d’intégration actuelle. La variable
+SONAR_MAIN_BRANCH de ce dépôt permet de passer à main quand elle existe. Les
 autres PR conservent leurs vérifications existantes. Avec une offre Sonar
 permettant d’analyser toutes les cibles, la variable GitHub
 SONAR_ANALYZE_OTHER_PR_TARGETS=true étend l’analyse aux autres PR.
@@ -23,9 +25,12 @@ SONAR_ANALYZE_OTHER_PR_TARGETS=true étend l’analyse aux autres PR.
    de l’organisation). Le workflow utilise GoodFoodTeam2_<dépôt> comme clé
    de projet par défaut. Si l’import a généré une clé différente, ajouter
    la variable de dépôt SONAR_PROJECT_KEY avec la clé affichée par Sonar.
-5. Pour chaque projet, laisser finir une première analyse de main puis
-   vérifier qu’une PR vers main affiche le résultat Sonar et le lien vers le
-   détail. Cette première analyse sert de référence pour le code nouveau.
+5. Dans les réglages **Branches and Pull Requests** de chaque projet Sonar,
+   nommer sa branche principale main, ou develop pour Front mobile. Certains
+   dépôts ont une autre branche par défaut sur GitHub. Laisser finir une
+   première analyse de la branche retenue, puis vérifier qu’une PR qui la
+   cible affiche le résultat Sonar et le lien vers le détail. Cette première
+   analyse sert de référence pour le code nouveau.
 
 Ne pas publier le jeton dans le dépôt. Les runs de PR venant d’un fork ne
 reçoivent pas les secrets GitHub Actions. L’accès Sonar et la décoration des
@@ -58,7 +63,7 @@ au Quality Gate.
 Avec GitHub Free, les dépôts privés peuvent afficher un check rouge mais GitHub
 ne peut pas empêcher leur fusion en fonction de ce check. Tant que ce plan est
 en place, l’équipe vérifie le verdict avant de fusionner. Avec GitHub Team ou
-Enterprise, appliquer une règle sur main qui exige une PR et la réussite du
+Enterprise, appliquer une règle sur la branche principale qui exige une PR et la réussite du
 check **SonarQube Quality Gate**, sans contournement pour les rôles qui
 fusionnent. Valider la règle sur une PR de test dont le Quality Gate échoue
 avant de la généraliser.
