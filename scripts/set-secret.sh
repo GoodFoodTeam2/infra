@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ajoute ou remplace un secret dans /opt/goodfood/secrets.env sur le serveur, puis met la
+# Ajoute ou remplace un secret dans le coffre (Vault) du serveur, puis met la
 # stack à jour. La valeur est lue dans le presse-papier (pbpaste) : elle n'apparaît ni dans
 # la ligne de commande, ni dans l'historique, ni dans les journaux.
 #
@@ -29,7 +29,8 @@ case $name in
     [[ $value == whsec_* ]] || { echo "Attendu : un secret de webhook (whsec_…), reçu : ${value:0:5}…" >&2; exit 2; } ;;
 esac
 
-printf '%s=%s\n' "$name" "$value" |
-  admin_ssh "sudo sh -c 'umask 077; f=/opt/goodfood/secrets.env; grep -v \"^$name=\" \$f > \$f.new || true; cat >> \$f.new; mv \$f.new \$f'"
-echo "$name enregistré (${value:0:6}…). Mise à jour de la stack :"
+# Valeur sur l'entrée standard de deploy.sh, qui l'écrit avec le rôle admin du coffre
+# (nouvelle version du secret : la précédente reste dans l'historique du coffre)
+printf '%s\n' "$value" | admin_ssh "sudo /opt/goodfood/deploy.sh secret-set $name"
+echo "$name enregistré dans le coffre (${value:0:6}…). Mise à jour de la stack :"
 admin_ssh "sudo /opt/goodfood/deploy.sh all" | tail -3

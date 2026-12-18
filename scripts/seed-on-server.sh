@@ -16,7 +16,8 @@
 #   revient sur Stripe à la fin, même en cas d'erreur ;
 # - un faux « docker » traduit les appels « docker compose exec/cp » du seed (pensé pour la stack
 #   locale) vers les conteneurs du serveur (une seule base MongoDB, noms goodfood-*-1).
-# Secrets : lus dans /opt/goodfood/secrets.env sur le serveur, jamais transmis.
+# Secrets : lus dans le coffre du serveur (deploy.sh secrets), dans un fichier temporaire
+# root seulement, effacé à la fin ; jamais transmis.
 # shellcheck source=scripts/lib.sh
 source "$(dirname "$0")/lib.sh"
 
@@ -91,10 +92,11 @@ echo "==> Images de seed (étape development)"
 docker build -q --target development -t goodfood-seed/catalogue catalogue >/dev/null
 docker build -q --target development -t goodfood-seed/order order >/dev/null
 
-# Configuration attendue par le seed (front-admin/infra/.env), tirée des secrets du serveur
+# Configuration attendue par le seed (front-admin/infra/.env), tirée du coffre du serveur
+(umask 077; /opt/goodfood/deploy.sh secrets >"$here/secrets.env")
 set -a
 # shellcheck disable=SC1091
-. /opt/goodfood/secrets.env
+. "$here/secrets.env"
 set +a
 mkdir -p front-admin/infra
 umask 077
@@ -104,7 +106,7 @@ touch front-admin/infra/docker-compose.yml
 umask 022
 
 compose() {
-  docker compose --project-directory /opt/goodfood --env-file /opt/goodfood/secrets.env \
+  docker compose --project-directory /opt/goodfood --env-file "$here/secrets.env" \
     --env-file /opt/goodfood/runtime.env --env-file /opt/goodfood/tags.env "$@"
 }
 restore() {

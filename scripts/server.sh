@@ -6,7 +6,7 @@
 #   scripts/server.sh logs <svc>  journaux d'un conteneur (auth, kong, order, front-web...)
 #   scripts/server.sh config      envoie deploy/ (compose + deploy.sh) et met la stack à jour
 #   scripts/server.sh shell       shell sur le serveur (ec2-user)
-#   scripts/server.sh secrets     affiche les secrets générés sur le serveur
+#   scripts/server.sh secrets     affiche les secrets du coffre (Vault) du serveur
 # shellcheck source=scripts/lib.sh
 source "$(dirname "$0")/lib.sh"
 
@@ -38,13 +38,13 @@ case "$cmd" in
     admin_ssh "docker logs --tail ${3:-100} goodfood-$svc-1 2>&1"
     ;;
   config)
-    tar -czf - -C "$ROOT/deploy" docker-compose.yml deploy.sh | admin_ssh "sudo /opt/goodfood/deploy.sh config"
+    tar -czf - -C "$ROOT/deploy" docker-compose.yml deploy.sh vault | admin_ssh "sudo /opt/goodfood/deploy.sh config"
     ;;
   shell)
     admin_ssh
     ;;
   secrets)
-    admin_ssh "sudo cat /opt/goodfood/secrets.env"
+    admin_ssh "sudo /opt/goodfood/deploy.sh secrets"
     ;;
   *)
     sed -n '2,9p' "$0"
