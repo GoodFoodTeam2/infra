@@ -147,3 +147,26 @@ resource "aws_eip" "server" {
     Name = "${var.project}-server"
   }
 }
+
+# --- Coffre de secrets (HashiCorp Vault, deploy/vault/) -----------------------------------
+
+# Descellement automatique du coffre : Vault chiffre sa clé maîtresse avec cette clé KMS,
+# appelée avec les identifiants de LabInstanceProfile. Le coffre repart seul après chaque
+# « Start Lab », sans que personne ne saisisse de clé de descellement.
+# Supprimer cette clé rend le coffre illisible : délai de suppression maximal (30 jours).
+resource "aws_kms_key" "vault_unseal" {
+  description             = "GoodFood : descellement automatique de Vault"
+  key_usage               = "ENCRYPT_DECRYPT"
+  deletion_window_in_days = 30
+  enable_key_rotation     = true
+
+  tags = {
+    Name = "${var.project}-vault-unseal"
+  }
+}
+
+# Nom fixe, lu par deploy/vault/vault.hcl
+resource "aws_kms_alias" "vault_unseal" {
+  name          = "alias/${var.project}-vault-unseal"
+  target_key_id = aws_kms_key.vault_unseal.key_id
+}
