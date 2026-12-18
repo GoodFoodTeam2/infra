@@ -1,0 +1,42 @@
+name: Validation Sonar SCRUM-165
+
+on:
+  push:
+    branches: [feat/SCRUM-165-validation]
+
+permissions:
+  contents: read
+
+jobs:
+  analyse:
+    name: Analyse de main
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Récupérer le code de la branche analysée
+        uses: actions/checkout@v4
+        with:
+          ref: 28b93e759278b7d7e532f9368dcd57b11789957f
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Obtenir un jeton temporaire SonarQube
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad
+        id: sonar_auth
+        with:
+          export-env: false
+      - name: Publier l’analyse et attendre le Quality Gate
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079
+        env:
+          SONAR_HOST_URL: https://sonarcloud.io
+          SONAR_TOKEN: ${{ steps.sonar_auth.outputs.sonar-token }}
+        with:
+          args: >-
+            -Dsonar.organization=${{ steps.sonar_auth.outputs.organization }}
+            -Dsonar.projectKey=${{ steps.sonar_auth.outputs.project-key }}
+            -Dsonar.branch.name=main
+            -Dsonar.scm.revision=28b93e759278b7d7e532f9368dcd57b11789957f
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.sources=deploy,scripts,templates,terraform,.github/workflows
+            -Dsonar.exclusions=**/.terraform/**,**/secrets.env,**/runtime.env,**/tags.env,**/.env,**/.env.*,**/*.tfstate,**/*.tfstate.*,**/*.tfvars,**/backend.hcl
