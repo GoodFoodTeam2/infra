@@ -1,8 +1,9 @@
 # Qualité du code avec SonarQube Cloud
 
 SCRUM-165 couvre les dix dépôts GoodFoodTeam2. Le job **SonarQube Quality Gate**
-attend le verdict de Sonar et passe en erreur si le Quality Gate échoue. La CI
-analyse les pushs sur main et les PR vers main avec l’offre Sonar Free.
+attend le verdict de Sonar sur une PR et passe en erreur si le Quality Gate
+échoue. Les analyses lancées sur la branche principale publient le résultat
+sans attendre ce verdict. La CI analyse les pushs sur main et les PR vers main avec l’offre Sonar Free.
 Front mobile utilise develop, sa branche d’intégration actuelle. La variable
 SONAR_MAIN_BRANCH de ce dépôt permet de passer à main quand elle existe. Les
 autres PR conservent leurs vérifications existantes. Avec une offre Sonar
