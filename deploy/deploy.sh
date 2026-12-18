@@ -26,22 +26,32 @@ compose() {
     --env-file "$DIR/tags.env" "$@"
 }
 
-ensure_env() {
+ensure_secrets() (
   umask 077
+  exec 9>"$DIR/secrets.lock"
+  flock 9
   if [[ ! -s $DIR/secrets.env ]]; then
     echo "==> Génération des secrets (première installation)"
-    local sql
-    # Politique SQL Server : majuscule, minuscule, chiffre, caractère spécial
-    sql="Gf-$(openssl rand -hex 12)-$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 12)!"
+    local temp sql
+    temp=$(mktemp "$DIR/secrets.XXXXXX")
+    trap 'rm -f -- "$temp"' EXIT
+    # Mot de passe SQL Server conforme, sans caractère spécial à échapper dans Compose.
+    sql="Gf1-$(openssl rand -hex 24)!"
     {
       echo "JWT_SIGNING_KEY=$(openssl rand -hex 32)"
       echo "SQLSERVER_SA_PASSWORD=$sql"
       echo "CATALOGUE_DB_PASSWORD=$(openssl rand -hex 16)"
       echo "EVENT_BUS_PASSWORD=$(openssl rand -hex 16)"
       echo "PAYMENT_WEBHOOK_SECRET=$(openssl rand -hex 24)"
-    } >"$DIR/secrets.env"
+    } >"$temp"
+    mv -f -- "$temp" "$DIR/secrets.env"
   fi
+  chmod 600 "$DIR/secrets.env"
+)
 
+ensure_env() {
+  ensure_secrets
+  umask 077
   # IP publique (Elastic IP) lue dans les métadonnées de l'instance
   local token ip
   token=$(curl -fsS -X PUT http://169.254.169.254/latest/api/token \

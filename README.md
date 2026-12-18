@@ -33,7 +33,11 @@ Internet ──► :80   front-web   (nginx) ─┐
   mêmes appels relatifs qu'avec le proxy Vite en développement, pas de CORS.
 - Bases, Event Bus et Mailpit écoutent sur `127.0.0.1` seulement : `scripts/tunnel.sh`.
 - **Secrets générés sur le serveur** au premier démarrage (`/opt/goodfood/secrets.env`) :
-  ni dans un dépôt, ni dans GitHub, ni dans l'état Terraform. `scripts/server.sh secrets`.
+  fichier de mode `0600`, remplacé atomiquement par `scripts/set-secret.sh`. Les valeurs
+  restent hors du dépôt, de GitHub et de l’état Terraform.
+- **Chiffrement au repos (ENF-05)** : Terraform chiffre le volume EBS racine. La commande
+  `scripts/server.sh check-storage` confirme le chiffrement dans AWS et contrôle que les
+  volumes Docker des bases, de RabbitMQ et des clés Auth résident sur ce volume.
 - Le Learner Lab interdit IAM : le serveur utilise `LabInstanceProfile`, et aucune clé AWS
   n'est donnée à GitHub (elles expirent toutes les 4 h).
 
@@ -45,7 +49,8 @@ push sur main ─► CI ─► Deploy ─► image sur GHCR ─► SSH deploy@se
 
 - Chaque dépôt a un `.github/workflows/deploy.yml` (modèle : `templates/deploy.yml`) qui
   appelle `.github/workflows/deploy-service.yml` de ce dépôt.
-- Déclenché quand la CI de `main` réussit (`auth` : à chaque push sur `main`, pas de CI).
+- Déclenché quand la CI de `main` réussit. Auth exécute ses tests et son audit NuGet
+  avant d’appeler le workflow de déploiement.
   Manuel : Actions > Deploy > Run workflow (branche `main`).
 - Images : `ghcr.io/goodfoodteam2/<service>:<commit>`, privées. Le serveur les télécharge
   avec le jeton GitHub du job, valable le temps du job.

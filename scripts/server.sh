@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Pilotage du serveur de production.
 #
+#   scripts/server.sh check-storage vérifie le chiffrement EBS des volumes Docker
 #   scripts/server.sh status      état de l'EC2, des conteneurs et des URL publiques
 #   scripts/server.sh start|stop  démarre / arrête l'EC2 (la stack redémarre seule)
 #   scripts/server.sh logs <svc>  journaux d'un conteneur (auth, kong, order, front-web...)
@@ -32,6 +33,33 @@ case "$cmd" in
         printf '%-45s %s\n' "$url" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$url" || echo ERR)"
       done
     fi
+    ;;
+  check-storage)
+    region_name=$(region)
+    server_id=$(instance_id)
+    root_device=$(aws ec2 describe-instances --region "$region_name" --instance-ids "$server_id" \
+      --query 'Reservations[0].Instances[0].RootDeviceName' --output text)
+    [[ -n $root_device && $root_device != None ]] || { echo "Périphérique racine introuvable." >&2; exit 1; }
+    root_encrypted=$(aws ec2 describe-volumes --region "$region_name" \
+      --filters "Name=attachment.instance-id,Values=$server_id" "Name=attachment.device,Values=$root_device" \
+      --query 'Volumes[0].Encrypted' --output text)
+    [[ $root_encrypted == True || $root_encrypted == true ]] || {
+      echo "Chiffrement du volume EBS racine non confirmé." >&2
+      exit 1
+    }
+    check_mounts=$(cat <<'SH'
+set -eu
+for volume in auth-db-data auth-data-protection catalogue-db-data mongo-data event-bus-data; do
+  mountpoint=$(docker volume inspect --format '{{.Mountpoint}}' "goodfood_$volume")
+  if [ "$(findmnt -n -o TARGET --target "$mountpoint")" != / ]; then
+    echo "$volume : stockage distinct du volume racine EBS." >&2
+    exit 1
+  fi
+done
+SH
+)
+    admin_ssh "sudo bash -c $(printf '%q' "$check_mounts")" || exit 1
+    echo "Les volumes GoodFood contrôlés résident sur le volume EBS racine chiffré."
     ;;
   logs)
     svc=${2:?service (auth, kong, catalogue, order, delivery, reporting, front-web...)}
