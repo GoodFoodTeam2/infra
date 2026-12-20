@@ -19,25 +19,7 @@ concurrency:
 
 jobs:
   validate:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: shellcheck
-        run: shellcheck -x deploy/deploy.sh scripts/*.sh
-      - name: docker compose config
-        run: |
-          cd deploy
-          printf '%s\n' JWT_SIGNING_KEY=x EVENT_BUS_PASSWORD=x SQLSERVER_SA_PASSWORD=x \
-            CATALOGUE_DB_PASSWORD=x PAYMENT_WEBHOOK_SECRET=x > secrets.env
-          printf '%s\n' REGISTRY=ghcr.io/goodfoodteam2 PUBLIC_HOST=x > runtime.env
-          touch tags.env
-          docker compose --env-file secrets.env --env-file runtime.env --env-file tags.env config --quiet
-      - uses: hashicorp/setup-terraform@v3
-      - name: terraform fmt & validate
-        run: |
-          terraform -chdir=terraform fmt -check
-          terraform -chdir=terraform init -backend=false -input=false
-          terraform -chdir=terraform validate
+    uses: ./.github/workflows/validate-infra.yml
 
   deploy:
     needs: validate

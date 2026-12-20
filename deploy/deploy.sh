@@ -56,8 +56,9 @@ ensure_env() {
 # Kong garde en cache l'échec de résolution d'un service absent à son démarrage (« failure to
 # get a peer from the ring-balancer ») : rechargement après chaque déploiement.
 reload_gateway() {
-  if grep -qx goodfood-kong-1 <<<"$(docker ps --format '{{.Names}}')"; then
-    docker exec goodfood-kong-1 kong reload >/dev/null 2>&1 && echo "==> Kong rechargé" || true
+  if grep -qx goodfood-kong-1 <<<"$(docker ps --format '{{.Names}}')" &&
+    docker exec goodfood-kong-1 kong reload >/dev/null 2>&1; then
+    echo "==> Kong rechargé"
   fi
 }
 
