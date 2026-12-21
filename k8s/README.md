@@ -75,6 +75,29 @@ comparaison).
 - Les ports 80, 8080 et 8000 ne seront ouverts dans le groupe de sécurité qu'à la bascule.
   D'ici là : `cluster.sh shell` puis `curl http://127.0.0.1:8000/...`.
 
+## Déploiement continu
+
+Même interface SSH que le serveur Compose. Les workflows des dépôts (`deploy-service.yml`)
+ne changent pas : à la bascule, l'IP de prod passe sur ce nœud, et seule la variable
+`GOODFOOD_SSH_KNOWN_HOSTS` est à mettre à jour (`scripts/configure-github.sh`).
+
+```
+push sur main ─► CI ─► image GHCR ─► SSH deploy@nœud ─► k8s-deploy.sh <service> <commit>
+                                                          └► kubectl set image + rollout status
+```
+
+- Utilisateur `deploy` : même clé que pour Compose, avec une **commande forcée**
+  (`k8s/node/goodfood-ssh`) qui n'accepte que `deploy`, `config` et `status`. Installation et
+  mise à jour : `k8s/scripts/setup-deploy.sh`.
+- **Retour arrière automatique** : si les nouveaux pods ne sont pas prêts en 5 minutes,
+  `rollout undo` est lancé et le job échoue. L'ancienne version continue de servir pendant ce
+  temps, donc il n'y a pas de coupure (testé avec un tag inexistant).
+- Versions en prod : `/opt/goodfood/k8s/tags.env`. Retour arrière manuel :
+  `cluster.sh shell` puis `sudo /opt/goodfood/k8s-deploy.sh order <ancien-commit>`.
+- Dépôt infra : un push sur `main` qui touche `k8s/manifests/goodfood/` envoie les manifestes
+  (`deploy-infra.yml`). Ils sont appliqués avec les versions de `tags.env` : un changement de
+  configuration ne fait jamais revenir une image à une version plus ancienne.
+
 ## Visualiser le cluster (SCRUM-168)
 
 **Headlamp** (interface web, dans le cluster) montre les pods, les déploiements, les

@@ -28,6 +28,7 @@ k8s() { "${SSH[@]}" "ec2-user@$k8s_ip" "$@"; }
 kc() { k8s "sudo k3s kubectl -n goodfood $*"; }
 
 # Requête SQL Server dans le conteneur ou le pod (mot de passe lu dans son environnement)
+# shellcheck disable=SC2016  # $MSSQL_SA_PASSWORD est développé dans le conteneur, pas ici
 SQLCMD='/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -b -h -1 -W'
 
 counts() {   # $1 = prod|k8s : nombre de lignes / documents par table et collection

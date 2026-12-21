@@ -34,7 +34,7 @@ case "${1:-}" in
     aws ec2 wait instance-running --region "$region" --instance-ids "$id"
     echo "==> Nœud démarré, attente de k3s"
     for _ in $(seq 60); do
-      node_ssh "sudo k3s kubectl get nodes 2>/dev/null" 2>/dev/null | grep -q ' Ready ' && break
+      grep -q ' Ready ' <<<"$(node_ssh "sudo k3s kubectl get nodes 2>/dev/null" 2>/dev/null)" && break
       sleep 5
     done
     node_ssh "sudo k3s kubectl get nodes"
@@ -76,7 +76,7 @@ case "${1:-}" in
       sudo chown viewer:viewer /home/viewer/.ssh/authorized_keys
       sudo chmod 600 /home/viewer/.ssh/authorized_keys"
     echo "==> $(grep -c . <<<"$keys" || true) clé(s) viewer installée(s) :"
-    ls "$VIEWERS_DIR"/*.pub 2>/dev/null | xargs -n1 basename || true
+    for f in "$VIEWERS_DIR"/*.pub; do [[ -e $f ]] && basename "$f"; done
     ;;
   status)
     node_ssh "sudo k3s kubectl get nodes -o wide; echo; sudo k3s kubectl get pods -A; echo; free -m | head -2"

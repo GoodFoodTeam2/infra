@@ -1,0 +1,14 @@
+#!/bin/bash
+# Commande forcée de la clé de déploiement sur le nœud k3s (même interface que le serveur
+# Docker Compose). Le jeton GHCR ou l'archive de configuration arrivent sur l'entrée standard,
+# jamais dans la ligne de commande.
+set -euo pipefail
+read -r -a args <<< "${SSH_ORIGINAL_COMMAND:-}"
+case "${args[0]:-}" in
+  deploy)
+    [[ ${#args[@]} -eq 3 ]] || { echo "usage: deploy <service> <tag>" >&2; exit 2; }
+    exec sudo /opt/goodfood/k8s-deploy.sh "${args[1]}" "${args[2]}" ;;
+  config) exec sudo /opt/goodfood/k8s-deploy.sh config ;;
+  status) exec sudo /opt/goodfood/k8s-deploy.sh status </dev/null ;;
+  *) echo "Commande refusée : ${args[0]:-}" >&2; exit 2 ;;
+esac

@@ -1,4 +1,5 @@
-# Publie docker-compose.yml et deploy.sh sur le serveur, puis met toute la stack à jour.
+# Publie les manifestes Kubernetes (k8s/manifests/goodfood) sur le nœud k3s de prod, qui les
+# applique en gardant les versions d'images déployées (k8s/node/k8s-deploy.sh).
 # (Terraform reste appliqué à la main, avec les identifiants du Learner Lab : README.md.)
 
 name: Deploy infra
@@ -6,7 +7,7 @@ name: Deploy infra
 on:
   push:
     branches: [main]
-    paths: ['deploy/**', '.github/workflows/deploy-infra.yml']
+    paths: ['k8s/manifests/goodfood/**', '.github/workflows/deploy-infra.yml']
   pull_request:
   workflow_dispatch:
 
@@ -23,7 +24,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: shellcheck -x deploy/deploy.sh scripts/*.sh
+        run: shellcheck -x deploy/deploy.sh scripts/*.sh k8s/scripts/*.sh k8s/node/k8s-deploy.sh k8s/node/goodfood-ssh
+      - name: kustomize (rendu des manifestes)
+        run: kubectl kustomize k8s/manifests/goodfood > /dev/null
       - name: docker compose config
         run: |
           cd deploy
@@ -38,6 +41,9 @@ jobs:
           terraform -chdir=terraform fmt -check
           terraform -chdir=terraform init -backend=false -input=false
           terraform -chdir=terraform validate
+          terraform -chdir=k8s/terraform fmt -check
+          terraform -chdir=k8s/terraform init -backend=false -input=false
+          terraform -chdir=k8s/terraform validate
 
   deploy:
     needs: validate
@@ -59,5 +65,5 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          tar -czf - -C deploy docker-compose.yml deploy.sh |
+          tar -czf - -C k8s/manifests/goodfood . |
             ssh -i ~/.ssh/id_deploy -o ConnectTimeout=15 "deploy@$HOST" config
