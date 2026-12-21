@@ -9,11 +9,11 @@
 # (à refaire à chaque session).
 #
 # Le Learner Lab arrête le serveur à la fin de chaque session (~4 h) et « Start Lab » ne le
-# redémarre pas. La stack (conteneurs Docker) repart seule avec le serveur.
+# redémarre pas. k3s et toute l'application repartent seuls avec le nœud (~2 min).
 set -euo pipefail
 
 REGION=${AWS_REGION:-us-east-1}
-NAME=goodfood-server
+NAME=${GOODFOOD_INSTANCE:-goodfood-k8s}   # nœud k3s (prod depuis la bascule)
 CREDENTIALS=${AWS_SHARED_CREDENTIALS_FILE:-$HOME/.aws/credentials}
 TIMEOUT_S=300
 

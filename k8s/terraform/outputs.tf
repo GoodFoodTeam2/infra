@@ -1,5 +1,5 @@
 output "public_ip" {
-  value = aws_eip.k8s.public_ip
+  value = aws_eip.prod.public_ip
 }
 
 output "instance_id" {

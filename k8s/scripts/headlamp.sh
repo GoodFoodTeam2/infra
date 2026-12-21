@@ -10,7 +10,7 @@
 # Cette clé ne peut ouvrir que ce tunnel : pas de shell, pas d'accès à l'API Kubernetes.
 set -euo pipefail
 
-HOST="${GOODFOOD_K8S_HOST:-44.221.152.181}"   # IP fixe du nœud k3s (Terraform : output public_ip)
+HOST="${GOODFOOD_K8S_HOST:-184.194.84.45}"   # IP fixe de prod, portée par le nœud k3s
 KEY="${VIEWER_KEY:-$HOME/.ssh/goodfood_viewer}"
 PORT="${HEADLAMP_LOCAL_PORT:-4466}"
 

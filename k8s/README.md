@@ -1,15 +1,17 @@
 # GoodFood — Cluster Kubernetes (k3s)
 
-Cluster **k3s à un seul nœud** (`goodfood-k8s`, EC2 `t3.large`, `us-east-1`) qui remplacera le
-serveur Docker Compose (`goodfood-server`) avant la démo. Pendant la migration, Compose reste
-la prod. À la bascule, l'IP de prod passera sur ce nœud (URL inchangées).
+**La prod GoodFood** tourne sur un cluster **k3s à un seul nœud** (`goodfood-k8s`, EC2
+`t3.large`, `us-east-1`) depuis le 21/12/2026. Il a remplacé le serveur Docker Compose
+(`goodfood-server`, arrêté et gardé jusqu'à la démo comme solution de repli). L'IP fixe de
+prod, 184.194.84.45, est passée sur ce nœud, donc les URL n'ont pas changé.
 
 | | |
 | --- | --- |
 | Distribution | k3s `v1.37.4+k3s1` (version figée dans `terraform/variables.tf`) |
 | Désactivé | Traefik (Kong reste l'API Gateway) |
 | Inclus | stockage `local-path` (volumes des bases), metrics-server, CoreDNS |
-| Sécurité | seul SSH est ouvert ; API Kubernetes (6443) par tunnel SSH ; Secrets chiffrés au repos |
+| Ouvert | 80 (front-web), 8080 (back-office), 8000 (Kong), 22 (SSH, clés uniquement) |
+| Sécurité | API Kubernetes (6443) par tunnel SSH ; Secrets chiffrés au repos |
 | État Terraform | `goodfood/k8s.tfstate`, séparé de la prod |
 
 **Pourquoi k3s** : un seul binaire, environ 0,5 Go de RAM, il redémarre seul avec le nœud (le
@@ -28,10 +30,10 @@ Clé SSH : la même que la prod (`~/.ssh/goodfood_admin`, paire `goodfood-admin`
 
 ## Utiliser le cluster
 
-Après chaque « Start Lab » (`scripts/start.sh` ne démarre que la prod) :
+Après chaque « Start Lab » : `scripts/start.sh` démarre le nœud et attend que le site, le
+back-office et les API répondent. Ensuite :
 
 ```bash
-k8s/scripts/cluster.sh start        # démarre le nœud, attend k3s
 k8s/scripts/cluster.sh kubeconfig   # une fois : écrit ~/.kube/goodfood-k3s.yaml
 k8s/scripts/cluster.sh tunnel       # terminal 1, à laisser ouvert
 export KUBECONFIG=~/.kube/goodfood-k3s.yaml
@@ -72,8 +74,6 @@ comparaison).
 - **Fronts** : leur nginx interroge le DNS de Docker (`127.0.0.11`). Sur k3s, le ConfigMap
   `front-nginx` remplace leur `default.conf` pour passer par kube-dns. Pour s'en passer, il
   faudrait rendre le résolveur configurable dans les images des fronts.
-- Les ports 80, 8080 et 8000 ne seront ouverts dans le groupe de sécurité qu'à la bascule.
-  D'ici là : `cluster.sh shell` puis `curl http://127.0.0.1:8000/...`.
 
 ## Déploiement continu
 
@@ -169,3 +169,22 @@ k8s/scripts/ghcr-secret.sh    # lit le jeton dans le presse-papiers et le vérif
 ```
 
 Les Deployments le référencent avec `imagePullSecrets: [{name: ghcr}]`.
+
+## Bascule depuis Docker Compose (faite le 21/12/2026) et retour arrière
+
+Déroulé de la bascule (coupure de 2 minutes) :
+1. Arrêt des conteneurs applicatifs de `goodfood-server`, puis `migrate-data.sh` (volumes
+   identiques).
+2. L'EIP de prod est retirée de l'état `terraform/` (bloc `removed`, sans la libérer), puis
+   importée dans `k8s/terraform` et ouverture des ports 80, 8080 et 8000.
+3. `scripts/configure-github.sh` : nouvelle clé d'hôte dans les 9 dépôts.
+4. `goodfood-server` arrêté, mais **pas supprimé**.
+
+**Retour arrière** (jusqu'à la démo) : démarrer `goodfood-server`, rattacher l'EIP
+(`aws ec2 associate-address --allocation-id eipalloc-009bbb2ad853d84d1 --instance-id
+i-0dffdb047c375141a`), relancer ses conteneurs (`sudo /opt/goodfood/deploy.sh all`), puis
+`configure-github.sh` avec sa clé d'hôte. Attention : ce qui a été écrit sur k3s entre-temps
+serait perdu.
+
+Clé d'hôte : la même IP désigne désormais une autre machine. Ceux qui se connectaient à
+l'ancien serveur doivent lancer `ssh-keygen -R 184.194.84.45`.

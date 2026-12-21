@@ -138,12 +138,12 @@ resource "aws_instance" "server" {
   }
 }
 
-# IP fixe : elle survit aux arrêts du serveur (fin de session du Learner Lab)
-resource "aws_eip" "server" {
-  domain   = "vpc"
-  instance = aws_instance.server.id
+# L'IP fixe de prod (184.194.84.45) est passée au nœud k3s (k8s/terraform) lors de la
+# bascule vers Kubernetes : retirée de cet état sans être libérée.
+removed {
+  from = aws_eip.server
 
-  tags = {
-    Name = "${var.project}-server"
+  lifecycle {
+    destroy = false
   }
 }

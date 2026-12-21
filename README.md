@@ -1,5 +1,9 @@
 # GoodFood — Infrastructure de production (AWS)
 
+> **Depuis le 21/12/2026, la prod tourne sur Kubernetes (k3s) : voir [`k8s/README.md`](k8s/README.md).**
+> Ce qui suit décrit l'ancien serveur Docker Compose (`goodfood-server`), arrêté et gardé
+> comme solution de repli jusqu'à la démo.
+
 Toute la plateforme GoodFood tourne sur **un seul serveur EC2** (`t3.large`, `us-east-1`)
 avec Docker Compose, dans le **Learner Lab AWS Academy** de l'équipe.
 

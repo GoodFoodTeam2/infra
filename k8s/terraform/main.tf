@@ -1,5 +1,5 @@
-# Cluster Kubernetes GoodFood : k3s sur un seul nœud EC2, à côté du serveur Docker Compose
-# (terraform/) qui reste la prod jusqu'à la bascule.
+# Prod GoodFood : k3s sur un seul nœud EC2 (remplace le serveur Docker Compose de terraform/).
+# Ouverts : 80 (front-web), 8080 (back-office), 8000 (Kong), 22 (SSH, clés uniquement).
 # L'API Kubernetes (6443) n'est pas ouverte : accès par tunnel SSH (k8s/scripts/cluster.sh).
 
 data "aws_vpc" "default" {
@@ -41,6 +41,30 @@ resource "aws_security_group" "k8s" {
   name        = "${var.project}-k8s"
   description = "GoodFood k3s : SSH uniquement (API Kubernetes par tunnel)"
   vpc_id      = data.aws_vpc.default.id
+
+  ingress {
+    description = "front-web"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "front-admin (back-office)"
+    from_port   = 8080
+    to_port     = 8080
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "API Gateway Kong (app mobile, tests)"
+    from_port   = 8000
+    to_port     = 8000
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
 
   ingress {
     description = "SSH (cles uniquement) : administration et tunnel vers API Kubernetes"
@@ -104,12 +128,19 @@ resource "aws_instance" "k8s" {
   }
 }
 
-# IP fixe : elle survit aux arrêts du Learner Lab
-resource "aws_eip" "k8s" {
+# IP fixe de prod (184.194.84.45), reprise au serveur Docker Compose lors de la bascule : les
+# URL publiques, l'app mobile et le webhook Stripe ne changent pas. Elle survit aux arrêts du
+# Learner Lab.
+import {
+  to = aws_eip.prod
+  id = "eipalloc-009bbb2ad853d84d1"
+}
+
+resource "aws_eip" "prod" {
   domain   = "vpc"
   instance = aws_instance.k8s.id
 
   tags = {
-    Name = "${var.project}-k8s"
+    Name = "${var.project}-prod"
   }
 }
