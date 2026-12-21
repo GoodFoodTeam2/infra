@@ -1,0 +1,143 @@
+# Points d'entrée : Kong (API Gateway) et les deux fronts (nginx). Services LoadBalancer
+# (ServiceLB de k3s) sur les ports de la prod : 80 (front-web), 8080 (front-admin), 8000 (Kong).
+# Tant que le groupe de sécurité ne les ouvre pas (avant la bascule), ils ne sont joignables
+# que par tunnel SSH.
+
+# --- Kong ------------------------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: kong
+spec:
+  type: LoadBalancer
+  selector: { app: kong }
+  ports:
+    - { name: proxy, port: 8000, targetPort: proxy }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kong
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: kong }
+  template:
+    metadata:
+      labels: { app: kong }
+    spec:
+      containers:
+        - name: kong
+          image: ghcr.io/goodfoodteam2/gateway
+          env:
+            - { name: KONG_DATABASE, value: "off" }
+            - { name: KONG_PROXY_LISTEN, value: "0.0.0.0:8000" }
+            - name: GOODFOOD_JWT_SIGNING_KEY
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: JWT_SIGNING_KEY } }
+            - { name: KONG_PLUGINS, value: "bundled,goodfood-jwt-claims" }
+            - { name: KONG_LUA_PACKAGE_PATH, value: "/kong/plugins/?.lua;;" }
+            - { name: KONG_ADMIN_LISTEN, value: "off" }
+            - { name: KONG_STATUS_LISTEN, value: "0.0.0.0:8100" }
+            - { name: KONG_PROXY_ACCESS_LOG, value: "off" }
+            - { name: KONG_PROXY_ERROR_LOG, value: /dev/stderr }
+            - { name: KONG_HEADERS, value: X-Kong-Request-Id }
+            - { name: KONG_DNS_VALID_TTL, value: "10" }
+            - { name: KONG_NGINX_WORKER_PROCESSES, value: "1" }
+            # IP du client lue dans X-Forwarded-For posé par les fronts : seul le réseau des
+            # pods (k3s : 10.42.0.0/16) est cru
+            - { name: KONG_TRUSTED_IPS, value: 10.42.0.0/16 }
+            - { name: KONG_REAL_IP_HEADER, value: X-Forwarded-For }
+            - { name: KONG_REAL_IP_RECURSIVE, value: "on" }
+          ports:
+            - { name: proxy, containerPort: 8000 }
+            - { name: status, containerPort: 8100 }
+          readinessProbe:
+            httpGet: { path: /status/ready, port: status }
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: [kong, health] }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 768Mi }
+---
+# --- Fronts (nginx : fichiers statiques + relais /auth, /catalogue... vers kong:8000) ----------
+apiVersion: v1
+kind: Service
+metadata:
+  name: front-web
+spec:
+  type: LoadBalancer
+  selector: { app: front-web }
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: front-web
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: front-web }
+  template:
+    metadata:
+      labels: { app: front-web }
+    spec:
+      containers:
+        - name: front-web
+          image: ghcr.io/goodfoodteam2/front-web
+          ports:
+            - { name: http, containerPort: 80 }
+          volumeMounts:
+            - { name: nginx, mountPath: /etc/nginx/conf.d/default.conf, subPath: default.conf, readOnly: true }
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+      volumes:
+        - name: nginx
+          configMap: { name: front-nginx }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: front-admin
+spec:
+  type: LoadBalancer
+  selector: { app: front-admin }
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: front-admin
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: front-admin }
+  template:
+    metadata:
+      labels: { app: front-admin }
+    spec:
+      containers:
+        - name: front-admin
+          image: ghcr.io/goodfoodteam2/front-admin
+          ports:
+            - { name: http, containerPort: 80 }
+          volumeMounts:
+            - { name: nginx, mountPath: /etc/nginx/conf.d/default.conf, subPath: default.conf, readOnly: true }
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+      volumes:
+        - name: nginx
+          configMap: { name: front-nginx }

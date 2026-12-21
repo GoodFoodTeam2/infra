@@ -1,0 +1,38 @@
+# Application GoodFood sur k3s (équivalent de deploy/docker-compose.yml).
+#   kubectl apply -k k8s/manifests/goodfood
+#
+# Prérequis dans le namespace goodfood (hors dépôt, jamais en clair ici) :
+#   Secret ghcr              k8s/scripts/ghcr-secret.sh  (téléchargement des images privées)
+#   Secret goodfood-secrets  k8s/scripts/sync-secrets.sh (copie de secrets.env de la prod)
+#
+# Mêmes noms d'hôtes que Docker Compose (kong, auth:8080, catalogue:3000, mongo...) : la
+# configuration de Kong et des fronts (nginx) fonctionne sans modification.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: goodfood
+
+resources:
+  - config.yaml
+  - data.yaml
+  - services.yaml
+  - edge.yaml
+  - front-nginx.yaml
+
+# Version déployée de chaque image (commit) : la CI la met à jour (kustomize edit set image).
+images:
+  - name: ghcr.io/goodfoodteam2/auth
+    newTag: 81e57f52c5ad
+  - name: ghcr.io/goodfoodteam2/catalogue
+    newTag: 612313dffa28
+  - name: ghcr.io/goodfoodteam2/order
+    newTag: 7e49cc23c7ad
+  - name: ghcr.io/goodfoodteam2/delivery
+    newTag: 3bdfdb879dd9
+  - name: ghcr.io/goodfoodteam2/reporting
+    newTag: d107d9af2887
+  - name: ghcr.io/goodfoodteam2/gateway
+    newTag: 4f97e6b436ca
+  - name: ghcr.io/goodfoodteam2/front-web
+    newTag: 077311c4b4c6
+  - name: ghcr.io/goodfoodteam2/front-admin
+    newTag: 9b3ea6eda1e7

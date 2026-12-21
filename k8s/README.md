@@ -41,6 +41,33 @@ kubectl get pods -A                 # terminal 2
 `cluster.sh status` (état sans tunnel) et `cluster.sh shell` (shell sur le nœud) sont aussi
 disponibles.
 
+## Déployer GoodFood
+
+`manifests/goodfood/` (Kustomize) est l'équivalent de `deploy/docker-compose.yml`. Les noms
+d'hôtes sont les mêmes (`kong`, `auth:8080`, `mongo`...), donc Kong fonctionne sans
+modification.
+
+```bash
+k8s/scripts/ghcr-secret.sh      # une fois : jeton de lecture des images privées
+k8s/scripts/sync-secrets.sh     # copie secrets.env de la prod (mêmes mots de passe, même clé JWT)
+kubectl apply -k k8s/manifests/goodfood
+```
+
+| Composant | Objet | Volume |
+| --- | --- | --- |
+| auth-db (SQL Server Express), catalogue-db (PostgreSQL), mongo (replica set rs0), event-bus (RabbitMQ) | StatefulSet | local-path |
+| auth, catalogue, order, delivery, reporting, mailpit | Deployment | auth : clés Data Protection |
+| kong (8000), front-web (80), front-admin (8080) | Deployment + Service LoadBalancer (ServiceLB) | |
+
+- Chaque microservice attend ses dépendances (init `wait-for`), comme `depends_on:
+  service_healthy` sous Compose.
+- Versions des images : `images:` dans `kustomization.yaml`.
+- **Fronts** : leur nginx interroge le DNS de Docker (`127.0.0.11`). Sur k3s, le ConfigMap
+  `front-nginx` remplace leur `default.conf` pour passer par kube-dns. Pour s'en passer, il
+  faudrait rendre le résolveur configurable dans les images des fronts.
+- Les ports 80, 8080 et 8000 ne seront ouverts dans le groupe de sécurité qu'à la bascule.
+  D'ici là : `cluster.sh shell` puis `curl http://127.0.0.1:8000/...`.
+
 ## Visualiser le cluster (SCRUM-168)
 
 **Headlamp** (interface web, dans le cluster) montre les pods, les déploiements, les
