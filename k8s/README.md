@@ -1,0 +1,93 @@
+# GoodFood — Cluster Kubernetes (k3s)
+
+Cluster **k3s à un seul nœud** (`goodfood-k8s`, EC2 `t3.large`, `us-east-1`) qui remplacera le
+serveur Docker Compose (`goodfood-server`) avant la démo. Pendant la migration, Compose reste
+la prod. À la bascule, l'IP de prod passera sur ce nœud (URL inchangées).
+
+| | |
+| --- | --- |
+| Distribution | k3s `v1.37.4+k3s1` (version figée dans `terraform/variables.tf`) |
+| Désactivé | Traefik (Kong reste l'API Gateway) |
+| Inclus | stockage `local-path` (volumes des bases), metrics-server, CoreDNS |
+| Sécurité | seul SSH est ouvert ; API Kubernetes (6443) par tunnel SSH ; Secrets chiffrés au repos |
+| État Terraform | `goodfood/k8s.tfstate`, séparé de la prod |
+
+**Pourquoi k3s** : un seul binaire, environ 0,5 Go de RAM, il redémarre seul avec le nœud (le
+Learner Lab l'arrête toutes les 4 h). EKS coûte 0,10 $/h rien que pour son plan de contrôle,
+et kubeadm est trop lourd pour un seul nœud.
+
+## Créer le cluster
+
+```bash
+cd k8s/terraform
+terraform init -backend-config=../../terraform/backend.hcl
+terraform apply            # k3s s'installe au premier démarrage (~1 min)
+```
+
+Clé SSH : la même que la prod (`~/.ssh/goodfood_admin`, paire `goodfood-admin`).
+
+## Utiliser le cluster
+
+Après chaque « Start Lab » (`scripts/start.sh` ne démarre que la prod) :
+
+```bash
+k8s/scripts/cluster.sh start        # démarre le nœud, attend k3s
+k8s/scripts/cluster.sh kubeconfig   # une fois : écrit ~/.kube/goodfood-k3s.yaml
+k8s/scripts/cluster.sh tunnel       # terminal 1, à laisser ouvert
+export KUBECONFIG=~/.kube/goodfood-k3s.yaml
+kubectl get pods -A                 # terminal 2
+```
+
+`cluster.sh status` (état sans tunnel) et `cluster.sh shell` (shell sur le nœud) sont aussi
+disponibles.
+
+## Visualiser le cluster (SCRUM-168)
+
+**Headlamp** (interface web, dans le cluster) montre les pods, les déploiements, les
+services, les journaux et les événements. Sa vue **Map** affiche en direct les liens entre
+les objets.
+**k9s** (dans le terminal) sert au diagnostic rapide.
+
+Outils écartés :
+- Lens : client lourd et licence payante.
+- KubeView : peu maintenu, et la vue Map de Headlamp fait mieux.
+- Prometheus + Grafana : trop lourd pour 8 Go, et un monitoring existe déjà dans
+  `gateway/monitoring`.
+- Kiali et Hubble : il faudrait installer un service mesh.
+
+```bash
+k8s/scripts/cluster.sh headlamp     # http://localhost:4466 (laisser tourner)
+k8s/scripts/cluster.sh token        # jeton à coller dans l'écran de connexion
+```
+
+Avec k9s (`brew install k9s`), une fois le tunnel ouvert :
+`KUBECONFIG=~/.kube/goodfood-k3s.yaml k9s`.
+
+### Sécurité de l'accès
+
+- **Pas d'exposition publique** : Service NodePort 30446, que le groupe de sécurité n'ouvre
+  pas (SSH seul). On n'y accède que par tunnel SSH.
+- **Le pod Headlamp n'a aucun droit** : le chart lui donne cluster-admin par défaut, ce qui
+  est désactivé ici. Sans jeton, l'API répond 401.
+- **Lecture seule** (`manifests/headlamp/rbac.yaml`) : le compte `goodfood-viewer` lit tous
+  les objets, ainsi que les journaux, nœuds et métriques. Il **ne lit pas les Secrets** et ne
+  peut ni écrire, ni faire `exec` ou `port-forward`. Vérification :
+
+  ```bash
+  kubectl auth can-i --list --as=system:serviceaccount:headlamp:goodfood-viewer
+  ```
+- **Rotation du jeton** :
+
+  ```bash
+  kubectl -n headlamp delete secret goodfood-viewer-token
+  kubectl apply -f k8s/manifests/headlamp/rbac.yaml
+  ```
+
+### Installation
+
+Le contrôleur Helm intégré à k3s installe Headlamp (chart `0.46.0`, version figée). Il n'y a
+pas besoin de `helm` en local :
+
+```bash
+kubectl apply -f k8s/manifests/headlamp/
+```
