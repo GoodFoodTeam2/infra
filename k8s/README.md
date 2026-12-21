@@ -61,7 +61,7 @@ k8s/scripts/cluster.sh token        # jeton à coller dans l'écran de connexion
 k8s/scripts/headlamp.sh             # équipe : clé « viewer », sans AWS ni Terraform
 ```
 
-**Accès de l'équipe** : voir `access/viewers/README.md`. Chaque personne a sa propre clé SSH,
+**Accès de l'équipe** : voir `access/viewers/README.md`. Une clé SSH commune à l'équipe,
 limitée sur le nœud à un tunnel vers Headlamp. Elle n'a pas de shell et ne peut atteindre ni
 l'API Kubernetes ni les bases (testé : `administratively prohibited`). On retire un accès en
 supprimant le fichier `.pub`, puis en lançant `cluster.sh viewers`.
