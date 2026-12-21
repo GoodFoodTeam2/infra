@@ -2,7 +2,7 @@
 
 **La prod GoodFood** tourne sur un cluster **k3s à un seul nœud** (`goodfood-k8s`, EC2
 `t3.large`, `us-east-1`) depuis le 21/12/2026. Il a remplacé le serveur Docker Compose
-(`goodfood-server`, arrêté et gardé jusqu'à la démo comme solution de repli). L'IP fixe de
+(`goodfood-server`, supprimé le 21/12/2026, disque gardé en snapshot). L'IP fixe de
 prod, 184.194.84.45, est passée sur ce nœud, donc les URL n'ont pas changé.
 
 | | |
@@ -51,16 +51,14 @@ modification.
 
 ```bash
 k8s/scripts/ghcr-secret.sh      # une fois : jeton de lecture des images privées
-k8s/scripts/sync-secrets.sh     # copie secrets.env de la prod (mêmes mots de passe, même clé JWT)
 kubectl apply -k k8s/manifests/goodfood
-k8s/scripts/migrate-data.sh     # copie les données de la prod (écrase celles du cluster)
 ```
 
-`migrate-data.sh` est relançable. On l'a lancé une première fois pour tester, et on le
-relancera juste avant la bascule. Les microservices du cluster sont arrêtés pendant la copie,
-la prod ne s'arrête pas. À la fin, le script compare le nombre de lignes et de documents de
-chaque table et collection entre la prod et le cluster (`--compare` lance seulement cette
-comparaison).
+Les secrets (mots de passe des bases, clé JWT, clés Stripe) sont dans le Secret
+`goodfood/goodfood-secrets`, chiffré au repos. Ils ont été copiés depuis l'ancien serveur
+Compose lors de la bascule, avec les données. Les scripts de migration
+(`sync-secrets.sh`, `migrate-data.sh`) ont été retirés avec ce serveur : ils restent dans
+l'historique git (commit `aa23332`).
 
 | Composant | Objet | Volume |
 | --- | --- | --- |
@@ -178,13 +176,17 @@ Déroulé de la bascule (coupure de 2 minutes) :
 2. L'EIP de prod est retirée de l'état `terraform/` (bloc `removed`, sans la libérer), puis
    importée dans `k8s/terraform` et ouverture des ports 80, 8080 et 8000.
 3. `scripts/configure-github.sh` : nouvelle clé d'hôte dans les 9 dépôts.
-4. `goodfood-server` arrêté, mais **pas supprimé**.
+4. `goodfood-server` arrêté, puis **supprimé** le même jour : le Start Lab le rallumait et
+   le Learner Lab arrêtait alors toutes les instances. Son disque est gardé dans le snapshot
+   `goodfood-server-final` (`snap-0626a91b8c098f51f`, 30 Go chiffré, ~1,5 $/mois).
 
-**Retour arrière** (jusqu'à la démo) : démarrer `goodfood-server`, rattacher l'EIP
-(`aws ec2 associate-address --allocation-id eipalloc-009bbb2ad853d84d1 --instance-id
-i-0dffdb047c375141a`), relancer ses conteneurs (`sudo /opt/goodfood/deploy.sh all`), puis
-`configure-github.sh` avec sa clé d'hôte. Attention : ce qui a été écrit sur k3s entre-temps
-serait perdu.
+**Retour arrière vers Compose** (secours seulement, ce qui a été écrit sur k3s depuis la
+bascule serait perdu) : créer un volume depuis le snapshot, lancer une instance AL2023
+`t3.large` avec ce volume comme disque système et la clé `goodfood-admin`, lui rattacher
+l'EIP (`aws ec2 associate-address --allocation-id eipalloc-009bbb2ad853d84d1 --instance-id
+<nouvelle instance>`), relancer les conteneurs (`sudo /opt/goodfood/deploy.sh all`), puis
+`scripts/configure-github.sh` avec sa clé d'hôte. Le snapshot contient aussi
+`/opt/goodfood/secrets.env`.
 
 Clé d'hôte : la même IP désigne désormais une autre machine. Ceux qui se connectaient à
 l'ancien serveur doivent lancer `ssh-keygen -R 184.194.84.45`.

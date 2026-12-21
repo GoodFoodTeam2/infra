@@ -1,8 +1,11 @@
 # GoodFood — Infrastructure de production (AWS)
 
 > **Depuis le 21/12/2026, la prod tourne sur Kubernetes (k3s) : voir [`k8s/README.md`](k8s/README.md).**
-> Ce qui suit décrit l'ancien serveur Docker Compose (`goodfood-server`), arrêté et gardé
-> comme solution de repli jusqu'à la démo.
+> Ce qui suit décrit l'ancien serveur Docker Compose (`goodfood-server`), **supprimé** le
+> 21/12/2026 (disque gardé en snapshot, retour arrière dans `k8s/README.md`). Les scripts
+> `server.sh`, `tunnel.sh`, `build-on-server.sh`, `seed-on-server.sh` et `set-secret.sh`
+> visaient ce serveur et ne fonctionnent plus. `terraform/` ne gère plus que la clé
+> `goodfood-admin`.
 
 Toute la plateforme GoodFood tourne sur **un seul serveur EC2** (`t3.large`, `us-east-1`)
 avec Docker Compose, dans le **Learner Lab AWS Academy** de l'équipe.

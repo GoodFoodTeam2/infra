@@ -3,7 +3,7 @@
 #
 # Prérequis dans le namespace goodfood (hors dépôt, jamais en clair ici) :
 #   Secret ghcr              k8s/scripts/ghcr-secret.sh  (téléchargement des images privées)
-#   Secret goodfood-secrets  k8s/scripts/sync-secrets.sh (copie de secrets.env de la prod)
+#   Secret goodfood-secrets  copié depuis l'ancien serveur Compose à la bascule (voir k8s/README.md)
 #
 # Mêmes noms d'hôtes que Docker Compose (kong, auth:8080, catalogue:3000, mongo...) : la
 # configuration de Kong et des fronts (nginx) fonctionne sans modification.
