@@ -51,7 +51,14 @@ modification.
 k8s/scripts/ghcr-secret.sh      # une fois : jeton de lecture des images privées
 k8s/scripts/sync-secrets.sh     # copie secrets.env de la prod (mêmes mots de passe, même clé JWT)
 kubectl apply -k k8s/manifests/goodfood
+k8s/scripts/migrate-data.sh     # copie les données de la prod (écrase celles du cluster)
 ```
+
+`migrate-data.sh` est relançable. On l'a lancé une première fois pour tester, et on le
+relancera juste avant la bascule. Les microservices du cluster sont arrêtés pendant la copie,
+la prod ne s'arrête pas. À la fin, le script compare le nombre de lignes et de documents de
+chaque table et collection entre la prod et le cluster (`--compare` lance seulement cette
+comparaison).
 
 | Composant | Objet | Volume |
 | --- | --- | --- |
