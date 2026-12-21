@@ -97,3 +97,18 @@ pas besoin de `helm` en local :
 ```bash
 kubectl apply -f k8s/manifests/headlamp/
 ```
+
+## Images privées (GHCR)
+
+Les images `ghcr.io/goodfoodteam2/*` sont privées. Le cluster les télécharge avec le Secret
+`goodfood/ghcr` : un jeton GitHub **classic** avec seulement le droit `read:packages`.
+Créer le jeton :
+https://github.com/settings/tokens/new?scopes=read:packages&description=goodfood-k3s-ghcr
+
+Pour l'enregistrer, ou le remplacer quand il expire :
+
+```bash
+k8s/scripts/ghcr-secret.sh    # lit le jeton dans le presse-papiers et le vérifie auprès de ghcr.io
+```
+
+Les Deployments le référencent avec `imagePullSecrets: [{name: ghcr}]`.
