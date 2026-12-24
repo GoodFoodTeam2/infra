@@ -13,3 +13,7 @@ output "region" {
 output "k3s_version" {
   value = var.k3s_version
 }
+
+output "vault_kms_alias" {
+  value = aws_kms_alias.vault_unseal.name
+}

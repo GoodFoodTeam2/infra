@@ -1,0 +1,7 @@
+# Coffre de secrets (Vault) et External Secrets Operator : k8s/scripts/vault.sh install
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - vault.yaml
+  - external-secrets.yaml

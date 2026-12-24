@@ -11,7 +11,7 @@ prod, 184.194.84.45, est passée sur ce nœud, donc les URL n'ont pas changé.
 | Désactivé | Traefik (Kong reste l'API Gateway) |
 | Inclus | stockage `local-path` (volumes des bases), metrics-server, CoreDNS |
 | Ouvert | 80 (front-web), 8080 (back-office), 8000 (Kong), 22 (SSH, clés uniquement) |
-| Sécurité | API Kubernetes (6443) par tunnel SSH ; Secrets chiffrés au repos |
+| Sécurité | API Kubernetes (6443) par tunnel SSH ; secrets dans un coffre Vault, Secrets chiffrés au repos |
 | État Terraform | `goodfood/k8s.tfstate`, séparé de la prod |
 
 **Pourquoi k3s** : un seul binaire, environ 0,5 Go de RAM, il redémarre seul avec le nœud (le
@@ -54,11 +54,8 @@ k8s/scripts/ghcr-secret.sh      # une fois : jeton de lecture des images privée
 kubectl apply -k k8s/manifests/goodfood
 ```
 
-Les secrets (mots de passe des bases, clé JWT, clés Stripe) sont dans le Secret
-`goodfood/goodfood-secrets`, chiffré au repos. Ils ont été copiés depuis l'ancien serveur
-Compose lors de la bascule, avec les données. Les scripts de migration
-(`sync-secrets.sh`, `migrate-data.sh`) ont été retirés avec ce serveur : ils restent dans
-l'historique git (commit `aa23332`).
+Les secrets (mots de passe des bases, clé JWT, clés Stripe) viennent du coffre Vault : voir
+[Secrets de production](#secrets-de-production-scrum-166).
 
 | Composant | Objet | Volume |
 | --- | --- | --- |
@@ -72,6 +69,68 @@ l'historique git (commit `aa23332`).
 - **Fronts** : leur nginx interroge le DNS de Docker (`127.0.0.11`). Sur k3s, le ConfigMap
   `front-nginx` remplace leur `default.conf` pour passer par kube-dns. Pour s'en passer, il
   faudrait rendre le résolveur configurable dans les images des fronts.
+
+## Secrets de production (SCRUM-166)
+
+Les secrets sont dans un **coffre HashiCorp Vault** installé dans le cluster
+(`manifests/vault/`). **External Secrets Operator** les recopie dans le Secret
+`goodfood/goodfood-secrets` (`manifests/goodfood/secrets.yaml`), que les pods lisent comme
+avant. Les microservices ne changent pas.
+
+```
+poste admin ──vault.sh (SSH)──▶ Vault (secret/goodfood) ──External Secrets, 1 min──▶ Secret goodfood-secrets ──▶ pods
+                                   │ descellement auto
+                                   ▼
+                          AWS KMS alias/goodfood-vault-unseal
+```
+
+| | |
+| --- | --- |
+| Stockage | Raft intégré, chiffré, volume `local-path` (1 Go) |
+| Descellement | AWS KMS (`k8s/terraform/kms.tf`, 1 $/mois) avec le profil d'instance : redémarre seul après chaque Start Lab |
+| Accès réseau | port 8200 du nœud, fermé sur Internet ; seul le pod Vault (réseau de l'hôte) obtient les identifiants AWS, les autres pods n'atteignent pas les métadonnées de l'instance |
+| Lecture (application) | rôle `goodfood-read` : compte de service `goodfood/goodfood-secrets-reader`, lecture seule de `secret/goodfood`, jetons de 15 min |
+| Administration | jeton `admin` (renouvelable, expire après 32 jours sans usage) dans `~/.goodfood/vault.json` sur le poste admin ; le jeton root est révoqué après l'initialisation |
+| Journal d'audit | toutes les opérations, valeurs jamais en clair (HMAC) : `vault.sh audit` |
+| CI/CD | la clé de déploiement de GitHub n'a aucun accès au coffre ; la CI applique seulement `secrets.yaml` (objets sans valeur) |
+
+### Utilisation
+
+```bash
+k8s/scripts/vault.sh status          # coffre descellé ? synchronisation OK ?
+k8s/scripts/vault.sh secrets         # clés et versions, valeurs masquées
+k8s/scripts/vault.sh set STRIPE_SECRET_KEY   # saisie masquée, puis redémarre les services concernés
+k8s/scripts/vault.sh audit 50        # 50 dernières opérations
+k8s/scripts/vault.sh backup          # instantané chiffré dans ~/.goodfood/
+```
+
+`set` remplace l'ancien `scripts/set-secret.sh` (serveur Compose). Changer un mot de passe de
+base dans le coffre ne le change pas dans la base : une rotation complète (base puis coffre)
+reste à faire à la main.
+
+### Mise en place (faite une fois)
+
+```bash
+terraform -chdir=k8s/terraform apply   # clé KMS de descellement
+k8s/scripts/vault.sh install           # Vault + External Secrets Operator
+k8s/scripts/vault.sh init              # initialise, importe goodfood-secrets (mêmes valeurs), bascule
+```
+
+`init` importe les valeurs du Secret existant, les relit dans le coffre et compare leurs
+empreintes. Il place ensuite `goodfood-secrets` sous External Secrets et vérifie que les
+valeurs sont identiques : les pods ne redémarrent pas. En cas d'échec, l'ancien Secret est
+restauré. Le jeton admin et les 3 clés de récupération (2 nécessaires) sont enregistrés
+dans `~/.goodfood/vault.json` : **à sauvegarder hors du Mac** (gestionnaire de mots de passe).
+
+### En cas de problème
+
+- **Coffre scellé ou arrêté** : `goodfood-secrets` garde ses dernières valeurs
+  (`deletionPolicy: Retain`), l'application continue de tourner et de redémarrer.
+- **Jeton admin expiré ou perdu** : nouveau jeton root avec 2 des clés de récupération
+  (`vault operator generate-root`, dans le pod `vault-0`), puis nouveau jeton admin.
+- **Clé KMS supprimée** (fin du Learner Lab) : le coffre ne peut plus se desceller. Le Secret
+  `goodfood-secrets` garde les valeurs : réinstaller le coffre (supprimer le namespace
+  `vault` et ses volumes, `~/.goodfood/vault.json`) puis `vault.sh init`.
 
 ## Déploiement continu
 
@@ -186,7 +245,8 @@ bascule serait perdu) : créer un volume depuis le snapshot, lancer une instance
 l'EIP (`aws ec2 associate-address --allocation-id eipalloc-009bbb2ad853d84d1 --instance-id
 <nouvelle instance>`), relancer les conteneurs (`sudo /opt/goodfood/deploy.sh all`), puis
 `scripts/configure-github.sh` avec sa clé d'hôte. Le snapshot contient aussi
-`/opt/goodfood/secrets.env`.
+`/opt/goodfood/secrets.env` (valeurs du 21/12/2026 ; celles du coffre peuvent avoir changé
+depuis : `vault.sh secrets`).
 
 Clé d'hôte : la même IP désigne désormais une autre machine. Ceux qui se connectaient à
 l'ancien serveur doivent lancer `ssh-keygen -R 184.194.84.45`.
