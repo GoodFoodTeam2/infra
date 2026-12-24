@@ -3,7 +3,8 @@
 #
 # Prérequis dans le namespace goodfood (hors dépôt, jamais en clair ici) :
 #   Secret ghcr              k8s/scripts/ghcr-secret.sh  (téléchargement des images privées)
-#   Secret goodfood-secrets  copié depuis l'ancien serveur Compose à la bascule (voir k8s/README.md)
+#   Coffre Vault et External Secrets Operator : k8s/scripts/vault.sh install puis init.
+#   Le Secret goodfood-secrets est alors recopié du coffre (secrets.yaml), jamais écrit ici.
 #
 # Mêmes noms d'hôtes que Docker Compose (kong, auth:8080, catalogue:3000, mongo...) : la
 # configuration de Kong et des fronts (nginx) fonctionne sans modification.
@@ -17,6 +18,7 @@ resources:
   - services.yaml
   - edge.yaml
   - front-nginx.yaml
+  - secrets.yaml
 
 # Version déployée de chaque image (commit) : la CI la met à jour (kustomize edit set image).
 images:

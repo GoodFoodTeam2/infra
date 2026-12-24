@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: shellcheck -x deploy/deploy.sh scripts/*.sh k8s/scripts/*.sh k8s/node/k8s-deploy.sh k8s/node/goodfood-ssh
+        run: shellcheck -x deploy/deploy.sh scripts/*.sh k8s/scripts/*.sh k8s/node/k8s-deploy.sh k8s/node/vault-admin.sh k8s/node/goodfood-ssh
       - name: kustomize (rendu des manifestes)
         run: kubectl kustomize k8s/manifests/goodfood > /dev/null
       - name: docker compose config

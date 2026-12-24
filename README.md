@@ -5,7 +5,8 @@
 > 21/12/2026 (disque gardé en snapshot, retour arrière dans `k8s/README.md`). Les scripts
 > `server.sh`, `tunnel.sh`, `build-on-server.sh`, `seed-on-server.sh` et `set-secret.sh`
 > visaient ce serveur et ne fonctionnent plus. `terraform/` ne gère plus que la clé
-> `goodfood-admin`.
+> `goodfood-admin`. Les secrets de production sont dans un coffre Vault
+> (`k8s/scripts/vault.sh`, qui remplace `set-secret.sh` et `server.sh secrets`).
 
 Toute la plateforme GoodFood tourne sur **un seul serveur EC2** (`t3.large`, `us-east-1`)
 avec Docker Compose, dans le **Learner Lab AWS Academy** de l'équipe.
