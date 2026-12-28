@@ -1,0 +1,13 @@
+{
+  "name": "goodfood-release-tests-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Tests E2E de release (SCRUM-164) : parcours critiques des fronts et des services, via Kong et RabbitMQ",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "@types/node": "22.19.0"
+  }
+}

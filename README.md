@@ -48,8 +48,12 @@ Internet ──► :80   front-web   (nginx) ─┐
 ## Déploiement continu
 
 ```
-push sur main ─► CI ─► Deploy ─► image sur GHCR ─► SSH deploy@serveur ─► deploy.sh <service> <commit>
+push sur main ─► CI ─► Deploy : image sur GHCR ─► tests de release ─► déploiement ─► latest
 ```
+
+- **Tests de release** (SCRUM-164, [`tests/README.md`](tests/README.md)) : E2E et charge sur
+  une stack éphémère, avec l'image candidate et la prod (`latest`) pour le reste. Un échec
+  bloque le déploiement. Secret `RELEASE_TESTS_TOKEN` dans chaque dépôt.
 
 - Chaque dépôt a un `.github/workflows/deploy.yml` (modèle : `templates/deploy.yml`) qui
   appelle `.github/workflows/deploy-service.yml` de ce dépôt.

@@ -1,0 +1,115 @@
+# Tests de release (SCRUM-164) : E2E (Playwright) et charge (k6) sur une stack éphémère dans le
+# runner, avec les images de prod (latest) et l'image candidate. Un échec bloque la release.
+#
+# Appelé par deploy-service.yml entre le build et le déploiement de chaque dépôt (service et
+# tag de l'image candidate), et lancé ici sur les PR qui touchent tests/ ou à la demande.
+#
+# Secret RELEASE_TESTS_TOKEN (dans chaque dépôt appelant et dans infra) : jeton GitHub qui lit
+# ce dépôt (tests/), front-mobile et les images GHCR des autres dépôts, inaccessibles au jeton
+# du job (limité à son propre dépôt). Voir tests/README.md.
+
+name: Release tests
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: Image candidate (auth, catalogue, order, delivery, reporting, gateway, front-web, front-admin)
+        required: false
+        type: string
+        default: ''
+      image-tag:
+        description: Tag de l'image candidate (les autres images restent en latest, la prod)
+        required: false
+        type: string
+        default: ''
+    secrets:
+      RELEASE_TESTS_TOKEN:
+        required: false
+  pull_request:
+    paths:
+      - tests/**
+      - .github/workflows/release-tests.yml
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Profil de charge
+        type: choice
+        options: [release, smoke]
+        default: release
+
+permissions:
+  contents: read
+
+jobs:
+  release-tests:
+    name: E2E et charge${{ inputs.service && format(' ({0}:{1})', inputs.service, inputs.image-tag) || '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TOKEN: ${{ secrets.RELEASE_TESTS_TOKEN }}
+    steps:
+      - name: Jeton des tests de release
+        run: |
+          if [[ -z $TOKEN ]]; then
+            echo "::error::Secret RELEASE_TESTS_TOKEN absent de ${{ github.repository }} : la release est bloquée (tests/README.md, « Mise en place »)."
+            exit 1
+          fi
+
+      - name: Tests (dépôt infra)
+        uses: actions/checkout@v4
+        with:
+          repository: GoodFoodTeam2/infra
+          # Dans infra : le commit testé ; appelé par un autre dépôt : main, comme deploy-service
+          ref: ${{ github.repository == 'GoodFoodTeam2/infra' && github.sha || 'main' }}
+          token: ${{ secrets.RELEASE_TESTS_TOKEN }}
+          path: infra
+
+      - name: App mobile (front-mobile, develop)
+        uses: actions/checkout@v4
+        with:
+          repository: GoodFoodTeam2/front-mobile
+          ref: develop
+          token: ${{ secrets.RELEASE_TESTS_TOKEN }}
+          path: front-mobile
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            infra/tests/e2e/package-lock.json
+            front-mobile/package-lock.json
+
+      - name: Connexion à GHCR (lecture)
+        run: printf '%s\n' "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Image candidate
+        if: inputs.service != ''
+        env:
+          SERVICE: ${{ inputs.service }}
+          TAG: ${{ inputs.image-tag }}
+        run: |
+          # front-web -> FRONT_WEB_TAG, lu par tests/stack.yml
+          variable="$(echo "$SERVICE" | tr '[:lower:]-' '[:upper:]_')_TAG"
+          echo "$variable=$TAG" >> "$GITHUB_ENV"
+          echo "Image candidate : ghcr.io/goodfoodteam2/$SERVICE:$TAG ($variable), les autres en latest"
+
+      - name: Tests de release
+        env:
+          MOBILE_SRC: ${{ github.workspace }}/front-mobile
+          PROFILE: ${{ inputs.profile || 'release' }}
+        run: infra/tests/run.sh
+
+      - name: Rapport
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-tests-report${{ inputs.service && format('-{0}', inputs.service) || '' }}
+          path: infra/tests/.state/report
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Déconnexion de GHCR
+        if: always()
+        run: docker logout ghcr.io
