@@ -98,7 +98,8 @@ load() {
   # shellcheck source=/dev/null
   . "$TESTS/test.env"
   set +a
-  docker run --rm --network "${PROJECT}_default" \
+  # Utilisateur courant : k6 écrit ses rapports dans tests/.state/report
+  docker run --rm --user "$(id -u):$(id -g)" --network "${PROJECT}_default" \
     -v "$TESTS/load:/load:ro" -v "$STATE:/state:ro" -v "$REPORT:/report" \
     -e PROFILE="${PROFILE:-release}" -e JWT_SIGNING_KEY -e PAYMENT_WEBHOOK_SECRET \
     -e K6_NO_USAGE_REPORT=true -e K6_WEB_DASHBOARD=true -e K6_WEB_DASHBOARD_EXPORT=/report/load.html \
