@@ -1,13 +1,19 @@
 # Workflow réutilisable : construit l'image d'un dépôt GoodFood, la pousse sur GHCR
-# (ghcr.io/goodfoodteam2/<service>) et la déploie sur le serveur AWS par SSH.
-# Appelé par le .github/workflows/deploy.yml de chaque dépôt (modèle : templates/deploy.yml).
+# (ghcr.io/goodfoodteam2/<service>:<commit>), la teste puis la déploie sur le serveur AWS par
+# SSH. Appelé par le .github/workflows/deploy.yml de chaque dépôt (modèle : templates/deploy.yml).
+#
+#   build → release-tests → deploy → latest
+#
+# Tests de release (SCRUM-164, release-tests.yml) : E2E et charge sur une stack éphémère, avec
+# l'image candidate et la prod (latest) pour le reste. Un échec bloque le déploiement. Le tag
+# latest n'est déplacé qu'après un déploiement réussi : latest = la version en prod.
 #
 # Pas de clé AWS dans GitHub (le Learner Lab n'en délivre que des temporaires) : la clé SSH
 # de déploiement ne peut lancer que /opt/goodfood/deploy.sh (commande forcée). Le serveur
 # télécharge l'image avec le jeton GitHub du job, valable le temps du job.
 #
-# Dans chaque dépôt appelant : secret DEPLOY_SSH_KEY, variables GOODFOOD_HOST et
-# GOODFOOD_SSH_KNOWN_HOSTS (scripts/configure-github.sh).
+# Dans chaque dépôt appelant : secrets DEPLOY_SSH_KEY et RELEASE_TESTS_TOKEN (tests/README.md),
+# variables GOODFOOD_HOST et GOODFOOD_SSH_KNOWN_HOSTS (scripts/configure-github.sh).
 
 name: Deploy service
 
@@ -44,22 +50,20 @@ on:
     secrets:
       DEPLOY_SSH_KEY:
         required: true
+      RELEASE_TESTS_TOKEN:
+        required: false
 
 permissions:
   contents: read
   packages: write
 
 jobs:
-  deploy:
-    name: Build & deploy ${{ inputs.service }}
+  build:
+    name: Build ${{ inputs.service }}
     runs-on: ubuntu-latest
-    environment:
-      name: production
-      url: http://${{ vars.GOODFOOD_HOST }}
-    concurrency:
-      group: deploy-${{ inputs.service }}
-      cancel-in-progress: false
-    timeout-minutes: 45
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     env:
       IMAGE: ghcr.io/goodfoodteam2/${{ inputs.service }}
     steps:
@@ -79,6 +83,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Image candidate : tag du commit seulement (latest après le déploiement)
       - name: Build & push
         uses: docker/build-push-action@v6
         with:
@@ -89,15 +94,38 @@ jobs:
           platforms: linux/amd64
           push: true
           provenance: false
-          tags: |
-            ${{ env.IMAGE }}:${{ steps.version.outputs.tag }}
-            ${{ env.IMAGE }}:latest
+          tags: ${{ env.IMAGE }}:${{ steps.version.outputs.tag }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.version.outputs.tag }}
           cache-from: type=gha,scope=${{ inputs.service }}
           cache-to: type=gha,scope=${{ inputs.service }},mode=max
 
+  release-tests:
+    name: Tests de release
+    needs: build
+    uses: GoodFoodTeam2/infra/.github/workflows/release-tests.yml@main
+    with:
+      service: ${{ inputs.service }}
+      image-tag: ${{ needs.build.outputs.tag }}
+    secrets:
+      RELEASE_TESTS_TOKEN: ${{ secrets.RELEASE_TESTS_TOKEN }}
+
+  deploy:
+    name: Deploy ${{ inputs.service }}
+    needs: [build, release-tests]
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: http://${{ vars.GOODFOOD_HOST }}
+    concurrency:
+      group: deploy-${{ inputs.service }}
+      cancel-in-progress: false
+    timeout-minutes: 20
+    env:
+      IMAGE: ghcr.io/goodfoodteam2/${{ inputs.service }}
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
       - name: Deploy on server (SSH)
         env:
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
@@ -115,12 +143,22 @@ jobs:
           fi
           # Jeton GHCR sur l'entrée standard (jamais dans la ligne de commande ni les journaux)
           printf '%s\n' "$GHCR_TOKEN" | ssh -i ~/.ssh/id_deploy "deploy@$HOST" \
-            deploy "${{ inputs.service }}" "${{ steps.version.outputs.tag }}"
+            deploy "${{ inputs.service }}" "$TAG"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # latest = la version en prod (image de référence des tests de release des autres dépôts)
+      - name: Tag latest
+        run: docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$TAG"
 
       - name: Summary
         run: |
           {
             echo "### ${{ inputs.service }} déployé"
-            echo "- Image : \`${IMAGE}:${{ steps.version.outputs.tag }}\`"
+            echo "- Image : \`${IMAGE}:${TAG}\` (tests de release réussis, désormais \`latest\`)"
             echo "- Front : http://${{ vars.GOODFOOD_HOST }} · Back-office : http://${{ vars.GOODFOOD_HOST }}:8080 · API : http://${{ vars.GOODFOOD_HOST }}:8000"
           } >> "$GITHUB_STEP_SUMMARY"
