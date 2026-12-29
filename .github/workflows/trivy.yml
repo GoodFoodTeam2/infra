@@ -1,0 +1,52 @@
+# Analyse de sécurité Trivy : failles des dépendances et secrets, bloquante sur les failles
+# HIGH et CRITICAL déjà corrigées en amont. La configuration (manifestes Kubernetes,
+# Terraform, Dockerfiles) est analysée à titre informatif : le durcissement est à traiter
+# à part, sans risquer la prod. Relancée chaque lundi : de nouvelles failles apparaissent
+# sans changement de code.
+
+name: Trivy
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fichiers:
+    name: Dépendances et secrets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Analyser le dépôt
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scanners: vuln,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          version: v0.77.0
+
+  configuration:
+    name: Configuration (informatif)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Kubernetes, Terraform et Dockerfiles : affiché sans bloquer.
+      - name: Analyser la configuration
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          severity: HIGH,CRITICAL
+          exit-code: '0'
+          version: v0.77.0
