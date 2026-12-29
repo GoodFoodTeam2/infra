@@ -1,0 +1,301 @@
+# Microservices. Chaque pod attend que ses dépendances soient prêtes (init « wait-for ») :
+# un Service n'accepte les connexions que vers des pods prêts, donc « nc -z <service> <port> »
+# réussit seulement quand la base ou l'Event Bus répond vraiment (équivalent du
+# depends_on: service_healthy de Compose).
+# Les mots de passe sont injectés dans les URL par l'expansion $(VAR) de Kubernetes.
+
+# --- Auth (C#, SQL Server) ------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth
+spec:
+  selector: { app: auth }
+  ports:
+    - { name: http, port: 8080 }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: auth-data-protection
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 64Mi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth
+spec:
+  replicas: 1
+  strategy: { type: Recreate }   # volume ReadWriteOnce (clés Data Protection)
+  selector:
+    matchLabels: { app: auth }
+  template:
+    metadata:
+      labels: { app: auth }
+    spec:
+      securityContext:
+        fsGroup: 1654   # utilisateur « app » des images .NET
+      initContainers:
+        - name: wait-for
+          image: busybox:1.37
+          command: [sh, -c, "for t in auth-db:1433 mailpit:1025; do until nc -z -w 2 ${t%:*} ${t#*:}; do echo attente $t; sleep 2; done; done"]
+      containers:
+        - name: auth
+          image: ghcr.io/goodfoodteam2/auth
+          env:
+            - { name: ASPNETCORE_ENVIRONMENT, value: Production }
+            - { name: ASPNETCORE_HTTP_PORTS, value: "8080" }
+            - name: SQLSERVER_SA_PASSWORD
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: SQLSERVER_SA_PASSWORD } }
+            - name: ConnectionStrings__DefaultConnection
+              value: Server=auth-db,1433;Database=GoodFoodAuth;User Id=sa;Password=$(SQLSERVER_SA_PASSWORD);TrustServerCertificate=True
+            - { name: Database__ApplyMigrationsOnStartup, value: "true" }
+            - name: Jwt__SigningKey
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: JWT_SIGNING_KEY } }
+            - name: PUBLIC_HOST
+              valueFrom: { configMapKeyRef: { name: goodfood-config, key: PUBLIC_HOST } }
+            - { name: PasswordReset__FrontendUrl, value: "http://$(PUBLIC_HOST)/reinitialiser-mot-de-passe" }
+            - { name: Smtp__Host, value: mailpit }
+            - { name: Smtp__Port, value: "1025" }
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: data-protection, mountPath: /home/app/.aspnet/DataProtection-Keys }
+      volumes:
+        - name: data-protection
+          persistentVolumeClaim: { claimName: auth-data-protection }
+---
+# --- Catalogue (NestJS, PostgreSQL) -----------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalogue
+spec:
+  selector: { app: catalogue }
+  ports:
+    - { name: http, port: 3000 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalogue
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: catalogue }
+  template:
+    metadata:
+      labels: { app: catalogue }
+    spec:
+      initContainers:
+        - name: wait-for
+          image: busybox:1.37
+          command: [sh, -c, "until nc -z -w 2 catalogue-db 5432; do echo attente catalogue-db; sleep 2; done"]
+      containers:
+        - name: catalogue
+          image: ghcr.io/goodfoodteam2/catalogue
+          env:
+            - { name: NODE_ENV, value: production }
+            - { name: PORT, value: "3000" }
+            - { name: DB_HOST, value: catalogue-db }
+            - { name: DB_PORT, value: "5432" }
+            - { name: DB_USER, value: catalogue }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: CATALOGUE_DB_PASSWORD } }
+            - { name: DB_NAME, value: catalogue }
+            - { name: DB_RUN_MIGRATIONS, value: "true" }
+            - name: JWT_SIGNING_KEY
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: JWT_SIGNING_KEY } }
+            - name: JWT_ISSUER
+              valueFrom: { configMapKeyRef: { name: goodfood-config, key: JWT_ISSUER } }
+            - name: JWT_AUDIENCE
+              valueFrom: { configMapKeyRef: { name: goodfood-config, key: JWT_AUDIENCE } }
+          ports:
+            - { name: http, containerPort: 3000 }
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+---
+# --- Commande (NestJS, MongoDB, Event Bus, Stripe en mode test) ---------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: order
+spec:
+  selector: { app: order }
+  ports:
+    - { name: http, port: 3000 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: order }
+  template:
+    metadata:
+      labels: { app: order }
+    spec:
+      initContainers:
+        - name: wait-for
+          image: busybox:1.37
+          command: [sh, -c, "for t in mongo:27017 event-bus:5672; do until nc -z -w 2 ${t%:*} ${t#*:}; do echo attente $t; sleep 2; done; done"]
+      containers:
+        - name: order
+          image: ghcr.io/goodfoodteam2/order
+          env:
+            - { name: NODE_ENV, value: production }
+            - { name: PORT, value: "3000" }
+            - { name: MONGO_URI, value: "mongodb://mongo:27017/order?replicaSet=rs0" }
+            - { name: CATALOGUE_URL, value: "http://catalogue:3000" }
+            - { name: CATALOGUE_TIMEOUT_MS, value: "3000" }
+            - name: JWT_SIGNING_KEY
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: JWT_SIGNING_KEY } }
+            - name: JWT_ISSUER
+              valueFrom: { configMapKeyRef: { name: goodfood-config, key: JWT_ISSUER } }
+            - name: JWT_AUDIENCE
+              valueFrom: { configMapKeyRef: { name: goodfood-config, key: JWT_AUDIENCE } }
+            - name: EVENT_BUS_PASSWORD
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: EVENT_BUS_PASSWORD } }
+            - { name: EVENT_BUS_URL, value: "amqp://goodfood:$(EVENT_BUS_PASSWORD)@event-bus:5672/%2f" }
+            - name: EVENT_BUS_EXCHANGE
+              valueFrom: { configMapKeyRef: { name: goodfood-config, key: EVENT_BUS_EXCHANGE } }
+            - { name: PAYMENT_PROVIDER, value: stripe }
+            - name: STRIPE_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: STRIPE_SECRET_KEY, optional: true } }
+            - name: STRIPE_WEBHOOK_SECRET
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: STRIPE_WEBHOOK_SECRET, optional: true } }
+            - name: PAYMENT_WEBHOOK_SECRET
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: PAYMENT_WEBHOOK_SECRET } }
+            - { name: TRUST_PROXY, value: "1" }
+          ports:
+            - { name: http, containerPort: 3000 }
+          readinessProbe:
+            httpGet: { path: /v1/health, port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+---
+# --- Livraison (Rust, MongoDB, Event Bus) ------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: delivery
+spec:
+  selector: { app: delivery }
+  ports:
+    - { name: http, port: 3002 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: delivery
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: delivery }
+  template:
+    metadata:
+      labels: { app: delivery }
+    spec:
+      initContainers:
+        - name: wait-for
+          image: busybox:1.37
+          command: [sh, -c, "for t in mongo:27017 event-bus:5672; do until nc -z -w 2 ${t%:*} ${t#*:}; do echo attente $t; sleep 2; done; done"]
+      containers:
+        - name: delivery
+          image: ghcr.io/goodfoodteam2/delivery
+          env:
+            - { name: PORT, value: "3002" }
+            - { name: RUST_LOG, value: info }
+            - { name: MONGO_URI, value: "mongodb://mongo:27017/?replicaSet=rs0" }
+            - { name: MONGO_DB, value: delivery }
+            - { name: CATALOGUE_URL, value: "http://catalogue:3000" }
+            - { name: CATALOGUE_TIMEOUT_MS, value: "3000" }
+            - name: EVENT_BUS_PASSWORD
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: EVENT_BUS_PASSWORD } }
+            - { name: EVENT_BUS_URL, value: "amqp://goodfood:$(EVENT_BUS_PASSWORD)@event-bus:5672/%2f" }
+            - name: EVENT_BUS_EXCHANGE
+              valueFrom: { configMapKeyRef: { name: goodfood-config, key: EVENT_BUS_EXCHANGE } }
+            - name: JWT_SIGNING_KEY
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: JWT_SIGNING_KEY } }
+            - name: JWT_ISSUER
+              valueFrom: { configMapKeyRef: { name: goodfood-config, key: JWT_ISSUER } }
+            - name: JWT_AUDIENCE
+              valueFrom: { configMapKeyRef: { name: goodfood-config, key: JWT_AUDIENCE } }
+          ports:
+            - { name: http, containerPort: 3002 }
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 256Mi }
+---
+# --- Reporting (C#, MongoDB, Event Bus) --------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: reporting
+spec:
+  selector: { app: reporting }
+  ports:
+    - { name: http, port: 8080 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reporting
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: reporting }
+  template:
+    metadata:
+      labels: { app: reporting }
+    spec:
+      initContainers:
+        - name: wait-for
+          image: busybox:1.37
+          command: [sh, -c, "for t in mongo:27017 event-bus:5672; do until nc -z -w 2 ${t%:*} ${t#*:}; do echo attente $t; sleep 2; done; done"]
+      containers:
+        - name: reporting
+          image: ghcr.io/goodfoodteam2/reporting
+          env:
+            - { name: ASPNETCORE_HTTP_PORTS, value: "8080" }
+            - { name: Mongo__ConnectionString, value: "mongodb://mongo:27017/?replicaSet=rs0" }
+            - { name: Mongo__Database, value: reporting }
+            - name: EVENT_BUS_PASSWORD
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: EVENT_BUS_PASSWORD } }
+            - { name: EventBus__Url, value: "amqp://goodfood:$(EVENT_BUS_PASSWORD)@event-bus:5672/%2f" }
+            - name: EventBus__Exchange
+              valueFrom: { configMapKeyRef: { name: goodfood-config, key: EVENT_BUS_EXCHANGE } }
+            - name: Jwt__SigningKey
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: JWT_SIGNING_KEY } }
+            - name: Jwt__Issuer
+              valueFrom: { configMapKeyRef: { name: goodfood-config, key: JWT_ISSUER } }
+            - name: Jwt__Audience
+              valueFrom: { configMapKeyRef: { name: goodfood-config, key: JWT_AUDIENCE } }
+            - { name: Reporting__TimeZone, value: Europe/Paris }
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }

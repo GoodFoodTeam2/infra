@@ -1,0 +1,73 @@
+# Compte en lecture seule de l'équipe (Headlamp, k9s, kubectl).
+# - ClusterRole « view » (intégré) : lecture des objets de tous les namespaces, SAUF les
+#   Secrets ;
+# - goodfood-viewer-cluster : lecture des objets de niveau cluster dont la vue « Map » et
+#   les graphiques de Headlamp ont besoin (nœuds, volumes, métriques).
+# Aucun droit d'écriture, ni exec dans les pods, ni port-forward.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: headlamp
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: goodfood-viewer
+  namespace: headlamp
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: goodfood-viewer-cluster
+rules:
+  - apiGroups: [""]
+    resources: [nodes, persistentvolumes, namespaces]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingressclasses]
+    verbs: [get, list, watch]
+  - apiGroups: [apiextensions.k8s.io]
+    resources: [customresourcedefinitions]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [nodes, pods]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: goodfood-viewer-view
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: view
+subjects:
+  - kind: ServiceAccount
+    name: goodfood-viewer
+    namespace: headlamp
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: goodfood-viewer-cluster
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: goodfood-viewer-cluster
+subjects:
+  - kind: ServiceAccount
+    name: goodfood-viewer
+    namespace: headlamp
+---
+# Jeton durable du compte (lecture seule). Rotation : supprimer ce Secret puis réappliquer.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: goodfood-viewer-token
+  namespace: headlamp
+  annotations:
+    kubernetes.io/service-account.name: goodfood-viewer
+type: kubernetes.io/service-account-token

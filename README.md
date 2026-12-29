@@ -1,5 +1,13 @@
 # GoodFood — Infrastructure de production (AWS)
 
+> **Depuis le 21/12/2026, la prod tourne sur Kubernetes (k3s) : voir [`k8s/README.md`](k8s/README.md).**
+> Ce qui suit décrit l'ancien serveur Docker Compose (`goodfood-server`), **supprimé** le
+> 21/12/2026 (disque gardé en snapshot, retour arrière dans `k8s/README.md`). Les scripts
+> `server.sh`, `tunnel.sh`, `build-on-server.sh`, `seed-on-server.sh` et `set-secret.sh`
+> visaient ce serveur et ne fonctionnent plus. `terraform/` ne gère plus que la clé
+> `goodfood-admin`. Les secrets de production sont dans un coffre Vault
+> (`k8s/scripts/vault.sh`, qui remplace `set-secret.sh` et `server.sh secrets`).
+
 Toute la plateforme GoodFood tourne sur **un seul serveur EC2** (`t3.large`, `us-east-1`)
 avec Docker Compose, dans le **Learner Lab AWS Academy** de l'équipe.
 
@@ -45,8 +53,12 @@ Les workflows GitHub analysent les dépôts GoodFood avec SonarQube Cloud. Voir 
 ## Déploiement continu
 
 ```
-push sur main ─► CI ─► Deploy ─► image sur GHCR ─► SSH deploy@serveur ─► deploy.sh <service> <commit>
+push sur main ─► CI ─► Deploy : image sur GHCR ─► tests de release ─► déploiement ─► latest
 ```
+
+- **Tests de release** (SCRUM-164, [`tests/README.md`](tests/README.md)) : E2E et charge sur
+  une stack éphémère, avec l'image candidate et la prod (`latest`) pour le reste. Un échec
+  bloque le déploiement. Secret `RELEASE_TESTS_TOKEN` dans chaque dépôt.
 
 - Chaque dépôt a un `.github/workflows/deploy.yml` (modèle : `templates/deploy.yml`) qui
   appelle `.github/workflows/deploy-service.yml` de ce dépôt.

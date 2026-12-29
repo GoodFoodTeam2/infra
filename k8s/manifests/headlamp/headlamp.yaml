@@ -1,0 +1,35 @@
+# Headlamp (SCRUM-168) : interface web du cluster (pods, services, journaux, vue « Map »).
+# Installé par le contrôleur Helm intégré à k3s (pas besoin de helm en local) :
+#   kubectl apply -f k8s/manifests/headlamp/
+#
+# Sécurité :
+# - le pod Headlamp n'a AUCUN droit sur le cluster (le chart lui donne cluster-admin par
+#   défaut) : chaque personne se connecte avec le jeton du compte en lecture seule (rbac.yaml) ;
+# - Service NodePort 30446, non ouvert dans le groupe de sécurité (SSH seul) : accès par
+#   tunnel SSH uniquement (k8s/scripts/cluster.sh headlamp).
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: headlamp
+  namespace: kube-system
+spec:
+  repo: https://kubernetes-sigs.github.io/headlamp/
+  chart: headlamp
+  version: 0.46.0
+  targetNamespace: headlamp
+  createNamespace: true
+  valuesContent: |-
+    # Compte du pod sans aucun droit. Son montage reste actif : Headlamp y lit le certificat
+    # CA du cluster (sans lui, il ne trouve pas le cluster « main »).
+    clusterRoleBinding:
+      create: false
+    service:
+      type: NodePort
+      nodePort: 30446
+      externalTrafficPolicy: Cluster
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        memory: 256Mi

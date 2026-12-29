@@ -1,0 +1,24 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: goodfood
+---
+# Compte par défaut des pods : télécharge les images privées de GHCR
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: default
+imagePullSecrets:
+  - name: ghcr
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: goodfood-config
+data:
+  # IP publique de la prod (Elastic IP) : liens des e-mails de réinitialisation
+  PUBLIC_HOST: 184.194.84.45
+  JWT_ISSUER: GoodFood.Auth
+  JWT_AUDIENCE: GoodFood.Services
+  EVENT_BUS_EXCHANGE: goodfood.events

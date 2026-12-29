@@ -1,0 +1,255 @@
+# Bases, Event Bus et Mailpit. Volumes : local-path (disque du nœud, conservé aux redémarrages).
+# Aucun n'est exposé hors du cluster (Services ClusterIP) : accès admin par kubectl port-forward.
+
+# --- Event Bus (RabbitMQ) -------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: event-bus
+spec:
+  selector: { app: event-bus }
+  ports:
+    - { name: amqp, port: 5672 }
+    - { name: management, port: 15672 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: event-bus
+spec:
+  serviceName: event-bus
+  replicas: 1
+  selector:
+    matchLabels: { app: event-bus }
+  template:
+    metadata:
+      labels: { app: event-bus }
+    spec:
+      # Le volume local-path appartient à root : il est donné à l'utilisateur rabbitmq
+      # (100:101). Pas de fsGroup, qui rendrait .erlang.cookie lisible par le groupe : RabbitMQ
+      # refuse alors de démarrer (« must be accessible by owner only »).
+      initContainers:
+        - name: volume-permissions
+          image: busybox:1.37
+          command: [sh, -c, "chown -R 100:101 /var/lib/rabbitmq && if [ -f /var/lib/rabbitmq/.erlang.cookie ]; then chmod 600 /var/lib/rabbitmq/.erlang.cookie; fi"]
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/rabbitmq }
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:4.2.1-management-alpine
+          env:
+            - { name: RABBITMQ_DEFAULT_USER, value: goodfood }
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: EVENT_BUS_PASSWORD } }
+          ports:
+            - { name: amqp, containerPort: 5672 }
+            - { name: management, containerPort: 15672 }
+          readinessProbe:
+            exec: { command: [rabbitmq-diagnostics, -q, check_port_connectivity] }
+            periodSeconds: 10
+            timeoutSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 768Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/rabbitmq }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 1Gi } }
+---
+# --- Auth : SQL Server Express ---------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: auth-db
+spec:
+  selector: { app: auth-db }
+  ports:
+    - { name: mssql, port: 1433 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: auth-db
+spec:
+  serviceName: auth-db
+  replicas: 1
+  selector:
+    matchLabels: { app: auth-db }
+  template:
+    metadata:
+      labels: { app: auth-db }
+    spec:
+      securityContext:
+        fsGroup: 10001   # utilisateur mssql de l'image
+      containers:
+        - name: mssql
+          image: mcr.microsoft.com/mssql/server:2022-latest
+          env:
+            - { name: ACCEPT_EULA, value: "Y" }
+            # Express : gratuite en production, plafonnée à ~1,4 Go de cache
+            - { name: MSSQL_PID, value: Express }
+            - { name: MSSQL_MEMORY_LIMIT_MB, value: "1280" }
+            - name: MSSQL_SA_PASSWORD
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: SQLSERVER_SA_PASSWORD } }
+          ports:
+            - { name: mssql, containerPort: 1433 }
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -C -Q "SELECT 1" -b -o /dev/null
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 1Gi }
+            limits: { memory: 2Gi }
+          volumeMounts:
+            - { name: data, mountPath: /var/opt/mssql }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 5Gi } }
+---
+# --- Mailpit : e-mails capturés, aucun envoi réel ---------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+spec:
+  selector: { app: mailpit }
+  ports:
+    - { name: smtp, port: 1025 }
+    - { name: web, port: 8025 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: mailpit }
+  template:
+    metadata:
+      labels: { app: mailpit }
+    spec:
+      containers:
+        - name: mailpit
+          image: axllent/mailpit:v1.33.1
+          ports:
+            - { name: smtp, containerPort: 1025 }
+            - { name: web, containerPort: 8025 }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+---
+# --- Catalogue : PostgreSQL ------------------------------------------------------------------
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalogue-db
+spec:
+  selector: { app: catalogue-db }
+  ports:
+    - { name: postgres, port: 5432 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: catalogue-db
+spec:
+  serviceName: catalogue-db
+  replicas: 1
+  selector:
+    matchLabels: { app: catalogue-db }
+  template:
+    metadata:
+      labels: { app: catalogue-db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          env:
+            - { name: POSTGRES_USER, value: catalogue }
+            - { name: POSTGRES_DB, value: catalogue }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: goodfood-secrets, key: CATALOGUE_DB_PASSWORD } }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          readinessProbe:
+            exec: { command: [pg_isready, -U, catalogue, -d, catalogue] }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 2Gi } }
+---
+# --- MongoDB commun (bases order, delivery, reporting) ----------------------------------------
+# Replica set à un nœud (transactions de Commande, change streams de Livraison), membre
+# « mongo:27017 » comme sous Compose. Dans le pod, « mongo » désigne le pod lui-même
+# (hostAliases) : l'initialisation ne dépend pas du Service, qui n'envoie le trafic qu'aux
+# pods prêts.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongo
+spec:
+  selector: { app: mongo }
+  ports:
+    - { name: mongo, port: 27017 }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongo
+spec:
+  serviceName: mongo
+  replicas: 1
+  selector:
+    matchLabels: { app: mongo }
+  template:
+    metadata:
+      labels: { app: mongo }
+    spec:
+      hostAliases:
+        - ip: 127.0.0.1
+          hostnames: [mongo]
+      containers:
+        - name: mongo
+          image: mongo:8
+          args: [--replSet, rs0, --bind_ip_all, --wiredTigerCacheSizeGB, "0.25"]
+          ports:
+            - { name: mongo, containerPort: 27017 }
+          # Prêt = replica set initialisé (l'initialise au premier passage)
+          readinessProbe:
+            exec:
+              command:
+                - mongosh
+                - --quiet
+                - --eval
+                - "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }).ok }"
+            periodSeconds: 5
+            timeoutSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 768Mi }
+          volumeMounts:
+            - { name: data, mountPath: /data/db }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 3Gi } }
