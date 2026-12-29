@@ -1,5 +1,5 @@
 # Déploiement continu sur AWS : chaque push sur main dont la CI réussit construit l'image
-# de ce dépôt et la met en production. Logique commune dans GoodFoodTeam2/infra
+# de ce dépôt, la teste (E2E et charge, avec le reste de la prod) et la met en production. Logique commune dans GoodFoodTeam2/infra
 # (.github/workflows/deploy-service.yml).
 #
 # Déploiement manuel : Actions > Deploy > Run workflow, branche main.
@@ -29,3 +29,5 @@ jobs:
 __EXTRA__
     secrets:
       DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      # Tests de release avant le déploiement (infra/tests/README.md)
+      RELEASE_TESTS_TOKEN: ${{ secrets.RELEASE_TESTS_TOKEN }}

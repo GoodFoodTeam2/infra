@@ -16,7 +16,9 @@ jobs:
         with:
           persist-credentials: false
       - name: ShellCheck
-        run: shellcheck -x deploy/deploy.sh scripts/*.sh
+        run: shellcheck -x deploy/deploy.sh scripts/*.sh k8s/scripts/*.sh k8s/node/k8s-deploy.sh k8s/node/vault-admin.sh k8s/node/goodfood-ssh tests/run.sh
+      - name: Rendre les manifestes Kubernetes (kustomize)
+        run: kubectl kustomize k8s/manifests/goodfood > /dev/null
       - name: Valider Docker Compose
         working-directory: deploy
         run: |
@@ -31,3 +33,6 @@ jobs:
           terraform -chdir=terraform fmt -check
           terraform -chdir=terraform init -backend=false -input=false -lockfile=readonly
           terraform -chdir=terraform validate
+          terraform -chdir=k8s/terraform fmt -check
+          terraform -chdir=k8s/terraform init -backend=false -input=false
+          terraform -chdir=k8s/terraform validate

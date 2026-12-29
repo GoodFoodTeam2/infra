@@ -1,4 +1,5 @@
-# Publie docker-compose.yml et deploy.sh sur le serveur, puis met toute la stack à jour.
+# Publie les manifestes Kubernetes (k8s/manifests/goodfood) sur le nœud k3s de prod, qui les
+# applique en gardant les versions d'images déployées (k8s/node/k8s-deploy.sh).
 # (Terraform reste appliqué à la main, avec les identifiants du Learner Lab : README.md.)
 
 name: Deploy infra
@@ -6,7 +7,7 @@ name: Deploy infra
 on:
   push:
     branches: [main]
-    paths: ['deploy/**', '.github/workflows/deploy-infra.yml']
+    paths: ['k8s/manifests/goodfood/**', '.github/workflows/deploy-infra.yml']
   pull_request:
   workflow_dispatch:
 
@@ -41,5 +42,5 @@ jobs:
           install -m 700 -d ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          tar -czf - -C deploy docker-compose.yml deploy.sh |
+          tar -czf - -C k8s/manifests/goodfood . |
             ssh -i ~/.ssh/id_deploy -o ConnectTimeout=15 "deploy@$HOST" config

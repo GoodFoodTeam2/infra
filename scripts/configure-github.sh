@@ -8,7 +8,8 @@ source "$(dirname "$0")/lib.sh"
 
 ORG=${ORG:-GoodFoodTeam2}
 REPOS=(infra auth catalogue order delivery reporting gateway front-web front-admin)
-HOST=$(public_ip)
+# Prod : nœud k3s (IP fixe 184.194.84.45), depuis la bascule vers Kubernetes
+HOST=$(terraform -chdir="$ROOT/k8s/terraform" output -raw public_ip)
 
 echo "Clé d'hôte du serveur $HOST"
 known_hosts=$(ssh-keyscan -T 10 -t ed25519 "$HOST" 2>/dev/null | grep -v '^#')

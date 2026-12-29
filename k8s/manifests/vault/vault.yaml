@@ -1,0 +1,141 @@
+# Coffre de secrets HashiCorp Vault (un seul pod, stockage intégré Raft sur le disque du nœud).
+#
+# Réseau de l'hôte : le nœud bloque l'accès des pods aux métadonnées de l'instance (1 saut),
+# Vault est donc le seul pod qui obtient les identifiants du profil d'instance, pour la clé
+# KMS de descellement (k8s/terraform/kms.tf). Le port 8200 n'est pas ouvert sur Internet
+# (groupe de sécurité : 22, 80, 8000, 8080) : seuls le nœud et les pods l'atteignent, via
+# le Service vault.vault.svc.
+#
+# Installé et initialisé par k8s/scripts/vault.sh (pas par la CI).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: vault
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: vault
+  namespace: vault
+---
+# Méthode d'authentification « kubernetes » : Vault vérifie les jetons des comptes de service
+# (External Secrets) auprès de l'API Kubernetes
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: vault-auth-delegator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: vault
+    namespace: vault
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: vault-config
+  namespace: vault
+data:
+  vault.hcl: |
+    ui            = false
+    disable_mlock = true
+    # Adresses annoncées : jamais l'IP publique du nœud
+    api_addr      = "http://127.0.0.1:8200"
+    cluster_addr  = "http://127.0.0.1:8201"
+
+    listener "tcp" {
+      address         = "0.0.0.0:8200"
+      cluster_address = "127.0.0.1:8201"
+      # Trafic interne au nœud (pods et hôte) : port fermé au réseau par le groupe de sécurité
+      tls_disable     = true
+    }
+
+    storage "raft" {
+      path    = "/vault/data"
+      node_id = "goodfood-vault-0"
+    }
+
+    seal "awskms" {
+      region     = "us-east-1"
+      kms_key_id = "alias/goodfood-vault-unseal"
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vault
+  namespace: vault
+spec:
+  selector:
+    app: vault
+  ports:
+    - name: api
+      port: 8200
+      targetPort: 8200
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: vault
+  namespace: vault
+spec:
+  serviceName: vault
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vault
+  template:
+    metadata:
+      labels:
+        app: vault
+    spec:
+      serviceAccountName: vault
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: vault
+          image: hashicorp/vault:2.2.2
+          # Sans le script d'entrée de l'image (il ajoute son propre -config)
+          command: [vault, server, -config=/vault/config/vault.hcl]
+          env:
+            - name: VAULT_ADDR
+              value: http://127.0.0.1:8200
+          ports:
+            - containerPort: 8200
+              name: api
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+          # Prêt seulement initialisé et descellé (429 = standby, absent ici)
+          readinessProbe:
+            httpGet: { path: /v1/sys/health, port: 8200 }
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          volumeMounts:
+            - { name: config, mountPath: /vault/config }
+            - { name: data, mountPath: /vault/data }
+            - { name: audit, mountPath: /vault/audit }
+      volumes:
+        - name: config
+          configMap: { name: vault-config }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 1Gi } }
+    - metadata:
+        name: audit
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 1Gi } }
